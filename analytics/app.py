@@ -21,7 +21,7 @@ from html import escape
 
 from flask import Flask, jsonify, request
 
-from analytics import assign, store
+from . import assign, store
 
 app = Flask(__name__)
 

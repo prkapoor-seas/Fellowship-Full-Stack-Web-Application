@@ -34,6 +34,11 @@ services:
       SMTP_PASSWORD: ${SMTP_PASSWORD:-}
     volumes:
       - ./labsatyale.sqlite:/app/labsatyale.sqlite
+    healthcheck:
+      test: [ "CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8080/healthz')" ]
+      interval: 10s
+      timeout: 3s
+      retries: 5
     depends_on:
       analytics:
         condition: service_healthy

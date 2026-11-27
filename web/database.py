@@ -3,7 +3,7 @@ from contextlib import closing
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
-from Users import Faculty, Labs, Fellowship, AuthUser, Application, Applicant
+from .Users import Faculty, Labs, Fellowship, AuthUser, Application, Applicant
 
 _DATABASE_URL = 'labsatyale.sqlite'
 

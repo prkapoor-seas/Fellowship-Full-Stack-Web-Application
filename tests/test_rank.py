@@ -1,7 +1,7 @@
 import sqlite3
 import os
-import database
-from matching import run_matching
+from web import database
+from web.matching import run_matching
 
 
 def test_matching_results(monkeypatch):

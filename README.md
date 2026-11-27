@@ -79,7 +79,7 @@ pip install -r web/requirements.txt -r analytics/requirements.txt
 python -m analytics.app
 
 # terminal 2 — web app (run from the repo root)
-ANALYTICS_URL=http://localhost:8000 python web/runserver.py 8080
+ANALYTICS_URL=http://localhost:8000 python -m web.runserver 8080
 ```
 
 ## Using the site

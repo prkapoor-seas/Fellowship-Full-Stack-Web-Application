@@ -1,5 +1,7 @@
+import os
+import uuid
+from flask import request, g
 
-@app.before_request
 def _ensure_visitor_id():
     """
     Give every visitor a stable opaque id (a year-long cookie). The Analytics
@@ -12,7 +14,6 @@ def _ensure_visitor_id():
     g.visitor_id_is_new = visitor_id is None
 
 
-@app.after_request
 def _persist_visitor_id(response):
     if g.get("visitor_id_is_new"):
         response.set_cookie(
@@ -21,8 +22,6 @@ def _persist_visitor_id(response):
         )
     return response
 
-
-@app.after_request
 def _tag_app_version(response):
     """
     Report which release served the request (set per Deployment in k8s/), so

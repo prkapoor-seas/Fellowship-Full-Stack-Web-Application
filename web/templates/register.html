@@ -12,34 +12,34 @@
     <header class="topbar">
       <div class="inner_topbar">
         <div class="logo">
-          <a class="logotext" href="{{ url_for('index') }}"> LabsAtYale </a>
+          <a class="logotext" href="{{ url_for('fellowship.index') }}"> LabsAtYale </a>
         </div>
         <nav class="navigationBar">
           <a
-            href="{{ url_for('fellowships') }}"
+            href="{{ url_for('fellowship.fellowships') }}"
             class="{% if request.path == '/fellowships' %}active{% endif %}"
             >Fellowships</a
           >
           <a
-            href="{{ url_for('labs') }}"
+            href="{{ url_for('fellowship.labs') }}"
             class="{% if request.path == '/labs' %}active{% endif %}"
             >Labs</a
           >
           <a
-            href="{{ url_for('faculty') }}"
+            href="{{ url_for('fellowship.faculty') }}"
             class="{% if request.path == '/faculty' %}active{% endif %}"
             >Faculty</a
           >
 
           {% if current_user.is_authenticated %}
           <a
-            href="{{ url_for('profile') }}"
+            href="{{ url_for('fellowship.profile') }}"
             class="{% if request.path == '/profile' %}active{% endif %}"
             >Profile</a
           >
-          <a href="{{ url_for('logout') }}">Logout</a>
+          <a href="{{ url_for('fellowship.logout') }}">Logout</a>
           {% else %}
-          <a href="{{ url_for('login') }}">Login</a>
+          <a href="{{ url_for('fellowship.login') }}">Login</a>
           {% endif %}
         </nav>
       </div>
@@ -47,7 +47,7 @@
     {% include "_flashes.html" %}
     <div class="container profile-card">
       <h2 class="profile-header">Register Your Details</h2>
-      <form id="register-form" method="post" action="{{ url_for('register') }}">
+      <form id="register-form" method="post" action="{{ url_for('fellowship.register') }}">
         <div class="form-row">
           <label for="first-input">First Name:</label>
           <input type="text" id="first-input" name="first_name" />

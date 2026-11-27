@@ -9,7 +9,7 @@ import argparse
 import os
 import sys
 from sys import stderr
-from fellowship import app
+from . import create_app
 # import ssl
 # ssl._create_default_https_context = ssl._create_stdlib_context
 
@@ -24,24 +24,19 @@ def parse_arguments():
     """
     parser = argparse.ArgumentParser(
         prog = 'runserver.py',
-        description = 'The YUAG Search Application',
+        description = 'The Labs at Yale Application Server',
         allow_abbrev=False
     )
 
     parser.add_argument(
         "port",
         metavar="port",
-        type=str,
+        type=int,
         help= "the port at which the server should listen")
 
     args = parser.parse_args()
-    try:
-        port = int(args.port)
-        if port <= 0:
-            raise ValueError
-    except ValueError:
-        print("Port must be a positive integer", file=stderr)
-        sys.exit(1)
+    if not 1 <= args.port <= 65535:
+        parser.error("Port must be between 1 and 65535")
 
     return args
 
@@ -57,6 +52,7 @@ def check_database():
         sys.exit(1)
     if not os.access(DB_PATH, os.R_OK):
         print(f"Database '{DB_PATH}' not accessible", file=stderr)
+        sys.exit(1)
 
 def main():
     """
@@ -65,7 +61,9 @@ def main():
     args = parse_arguments()
     check_database()
     try:
-        app.run(host='0.0.0.0', port=args.port)
+        app = create_app()
+        app.run(host='0.0.0.0', port=int(args.port))
+        # app.run(host='0.0.0.0', port=args.port)
     except OSError as ex:
         print(ex, file=stderr)
         sys.exit(1)

@@ -1,4 +1,4 @@
-from database import (
+from .database import (
     get_all_students_with_applications,
     get_all_fellowships,
     get_student_preferences,

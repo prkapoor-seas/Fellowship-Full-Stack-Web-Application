@@ -48,7 +48,7 @@ def test_labs_page_renders(client, monkeypatch):
 
     # learned this in 327 but when we get the labs information, it uses our fake function instead
     # we still send the request to /labs though 
-    monkeypatch.setattr("fellowship.get_labs_information", fake_get_labs_information)
+    monkeypatch.setattr("web.fellowship.get_labs_information", fake_get_labs_information)
 
     resp = client.get("/labs")
 
@@ -128,7 +128,7 @@ def test_fellowship_page_renders(client, monkeypatch):
     def fake_get_fellowship_information(q=None):
         return dummy_fellowships
     
-    monkeypatch.setattr("fellowship.get_fellowship_information", fake_get_fellowship_information)
+    monkeypatch.setattr("web.fellowship.get_fellowship_information", fake_get_fellowship_information)
     resp = client.get("/fellowships")
 
     assert resp.status_code == 200
@@ -180,7 +180,7 @@ def test_faculty_page_renders(client, monkeypatch):
     def fake_get_faculty_information(q=None):
         return dummy_faculty
 
-    monkeypatch.setattr("fellowship.get_faculty_information", fake_get_faculty_information)
+    monkeypatch.setattr("web.fellowship.get_faculty_information", fake_get_faculty_information)
 
     resp = client.get("/faculty")
     assert resp.status_code == 200
@@ -189,3 +189,11 @@ def test_faculty_page_renders(client, monkeypatch):
     assert "Yahoo" in html
     assert "yahoo.google@example.com" in html
     assert "Some Thing Department" in html
+
+
+def test_healthz(client):
+    response = client.get("/healthz")
+
+    assert response.status_code == 200
+    assert response.is_json
+    assert response.get_json() == {"status": "ok"}

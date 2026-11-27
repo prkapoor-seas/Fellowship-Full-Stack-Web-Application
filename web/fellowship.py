@@ -1,13 +1,11 @@
 from contextlib import closing
-from functools import wraps
 from sqlite3 import connect
 
-import uuid
-
 from itsdangerous import URLSafeTimedSerializer
-from flask import Flask, request, make_response, redirect, url_for, flash, Response, jsonify
-from flask import render_template, session, send_file, current_app, g
-from database import get_faculty_information, get_labs_information, get_fellowship_information, \
+from flask import Blueprint
+from flask import request, make_response, redirect, url_for, flash, Response, jsonify
+from flask import render_template, send_file, current_app, g
+from .database import get_faculty_information, get_labs_information, get_fellowship_information, \
     get_user_by_netid_password, get_user_by_netid, get_fellowship_by_id, get_student_applications, \
     get_fellowships_by_faculty, get_fellowship_applicants, get_student_resume, update_student_resume, \
     save_student_preferences, get_student_preferences, save_faculty_preferences, \
@@ -15,15 +13,14 @@ from database import get_faculty_information, get_labs_information, get_fellowsh
     save_fellowship, unsave_fellowship, get_saved_fellowship_ids, is_fellowship_saved, get_saved_fellowships, \
     delete_application, delete_fellowship, get_notification_subscribers, \
     subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships
-import analytics_client
-from matching import run_matching
-from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
-from werkzeug.security import generate_password_hash, check_password_hash
+from . import analytics_client
+from .decorators import role_required
+from .matching import run_matching
+from flask_login import login_user, logout_user, login_required, current_user
+from werkzeug.security import generate_password_hash
 from werkzeug.utils import secure_filename
 import io
 import os
-
-from dotenv import load_dotenv
 
 from email.mime.text import MIMEText
 from email.mime.image import MIMEImage
@@ -31,84 +28,11 @@ from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 import smtplib
 
-# Load secrets from .env (gitignored). Copy .env.example to .env and fill it in.
-load_dotenv()
 
-app = Flask(__name__)
-app.secret_key = os.environ.get("APP_SECRET_KEY")
-if not app.secret_key:
-    raise RuntimeError(
-        "APP_SECRET_KEY is not set. Copy .env.example to .env and set a value "
-        "(generate one with: python -c \"import secrets; print(secrets.token_hex(32))\")."
-    )
-login_manager = LoginManager()
-login_manager.init_app(app)
-login_manager.login_view = 'login'
+fellowship_bp = Blueprint("fellowship", __name__)
 
-# @app.before_request
-# def clear_stale_session():
-#     if not current_user.is_authenticated:
-#         session.clear()
-
-
-@app.before_request
-def _ensure_visitor_id():
-    """
-    Give every visitor a stable opaque id (a year-long cookie). The Analytics
-    service uses it to assign and track A/B variants; see analytics_client.py.
-    """
-    if request.endpoint == "static":
-        return
-    visitor_id = request.cookies.get("visitor_id")
-    g.visitor_id = visitor_id or uuid.uuid4().hex
-    g.visitor_id_is_new = visitor_id is None
-
-
-@app.after_request
-def _persist_visitor_id(response):
-    if g.get("visitor_id_is_new"):
-        response.set_cookie(
-            "visitor_id", g.visitor_id,
-            max_age=60 * 60 * 24 * 365, samesite="Lax", httponly=True,
-        )
-    return response
-
-
-@app.after_request
-def _tag_app_version(response):
-    """
-    Report which release served the request (set per Deployment in k8s/), so
-    canary traffic can be told apart from stable traffic.
-    """
-    response.headers["X-App-Version"] = os.environ.get("APP_VERSION", "dev")
-    return response
-
-@login_manager.user_loader
-def load_user(net_id):
-    return get_user_by_netid([net_id])
-
-
-def role_required(*roles):
-    """
-    Restrict a view to authenticated users whose role is one of `roles`.
-
-    Anonymous users are sent through Flask-Login's login flow; authenticated
-    users with the wrong role are flashed a message and redirected home. The
-    check runs before the view body, so POST handlers are covered too.
-    """
-    def decorator(view):
-        @wraps(view)
-        @login_required
-        def wrapped(*args, **kwargs):
-            if current_user.role not in roles:
-                flash("You do not have permission to access this page.", "danger")
-                return redirect(url_for('index'))
-            return view(*args, **kwargs)
-        return wrapped
-    return decorator
-
-@app.route('/', methods=['GET'])
-@app.route('/index', methods=['GET'])
+@fellowship_bp.route('/', methods=['GET'])
+@fellowship_bp.route('/index', methods=['GET'])
 def index():
     variant = analytics_client.get_variant("signup_box_test", g.visitor_id)
     analytics_client.log_event("variation_presented", "signup_box_test", g.visitor_id, variant)
@@ -116,21 +40,25 @@ def index():
     response = make_response(html)
     return response
 
-@app.route('/faculty')
+@fellowship_bp.route('/healthz', methods=['GET'])
+def healthz():
+    return jsonify(status="ok")
+
+@fellowship_bp.route('/faculty')
 def faculty():
     q = (request.args.get('q') or "").strip()
     f= get_faculty_information(q)
     fellowship_id = _get_faculty_fellowship_id() if current_user.is_authenticated and current_user.role == 'faculty' else None
     return render_template('faculty.html', faculty_list=f, q=q, fellowship_id=fellowship_id)
 
-@app.route('/labs')
+@fellowship_bp.route('/labs')
 def labs():
     q = (request.args.get('q') or "").strip()
     l = get_labs_information(q)
     fellowship_id = _get_faculty_fellowship_id() if current_user.is_authenticated and current_user.role == 'faculty' else None
     return render_template('labs.html', labs_list=l, q=q, fellowship_id=fellowship_id)
 
-@app.route('/fellowships')
+@fellowship_bp.route('/fellowships')
 def fellowships():
     q = (request.args.get('q') or "").strip()
     f = get_fellowship_information(q)
@@ -139,7 +67,7 @@ def fellowships():
     applied_ids = get_applied_fellowships(current_user.net_id) if current_user.is_authenticated and current_user.role == 'student' else []
     return render_template('fellowships.html', fellowships_list=f, q=q, fellowship_id=fellowship_id, saved_fellowship_ids=saved_ids, applied_fellowship_ids=applied_ids)
 
-@app.route('/save/<int:fellowship_id>', methods=['POST'])
+@fellowship_bp.route('/save/<int:fellowship_id>', methods=['POST'])
 @login_required
 def toggle_save(fellowship_id):
     is_saved = is_fellowship_saved(current_user.net_id, fellowship_id)
@@ -150,7 +78,7 @@ def toggle_save(fellowship_id):
         success = save_fellowship(current_user.net_id, fellowship_id)
         return jsonify({'success': success, 'saved': True})
 
-@app.route('/saved_fellowships')
+@fellowship_bp.route('/saved_fellowships')
 @login_required
 def saved_fellowships():
     saved_list = get_saved_fellowships(current_user.net_id)
@@ -158,7 +86,7 @@ def saved_fellowships():
     saved_ids = get_saved_fellowship_ids(current_user.net_id)
     return render_template('saved_fellowships.html', fellowships_list=saved_list, fellowship_id=fellowship_id, saved_fellowship_ids=saved_ids)
 
-@app.route('/application/<int:fellowship_id>/withdraw', methods=['POST'])
+@fellowship_bp.route('/application/<int:fellowship_id>/withdraw', methods=['POST'])
 @role_required('student')
 def withdraw_application(fellowship_id):
     net_id = current_user.net_id
@@ -166,15 +94,15 @@ def withdraw_application(fellowship_id):
         flash("Application withdrawn successfully.", "success")
     else:
         flash("Error withdrawing application. Please try again.", "danger")
-    return redirect(url_for('applications'))
+    return redirect(url_for('fellowship.applications'))
 
-@app.route('/fellowship/<int:fellowship_id>/delete', methods=['POST'])
+@fellowship_bp.route('/fellowship/<int:fellowship_id>/delete', methods=['POST'])
 @role_required('faculty')
 def delete_fellowship_route(fellowship_id):
     owned_ids = {f.fellowship_id for f in get_fellowships_by_faculty(current_user.net_id)}
     if fellowship_id not in owned_ids:
         flash("You can only delete your own fellowships.", "danger")
-        return redirect(url_for('faculty_fellowships'))
+        return redirect(url_for('fellowship.faculty_fellowships'))
 
     fellowship = get_fellowship_by_id(fellowship_id)
     if delete_fellowship(fellowship_id):
@@ -182,7 +110,7 @@ def delete_fellowship_route(fellowship_id):
     else:
         flash("Error deleting fellowship. Please try again.", "danger")
 
-    return redirect(url_for('faculty_fellowships'))
+    return redirect(url_for('fellowship.faculty_fellowships'))
 
 def _handle_faculty_ranking():
     fellowship_id = int(request.form.get('fellowship_id'))
@@ -222,7 +150,7 @@ def _build_fellowship_data(faculty_net_id, fellowships):
         pref_dict = {student_net_id: rank for student_net_id, rank in current_prefs}
 
         if pref_dict:
-            applicants = sorted(applicants, key=lambda app: pref_dict.get(app.student_net_id, float('inf')))
+            applicants = sorted(applicants, key=lambda app: pref_dict.get(current_app.student_net_id, float('inf')))
 
         fellowship_data.append({
             'fellowship': fellowship,
@@ -234,7 +162,7 @@ def _build_fellowship_data(faculty_net_id, fellowships):
     return fellowship_data
 
 
-@app.route('/faculty/fellowships', methods=['GET', 'POST'])
+@fellowship_bp.route('/faculty/fellowships', methods=['GET', 'POST'])
 @role_required('faculty')
 def faculty_fellowships():
     faculty_net_id = current_user.net_id
@@ -251,7 +179,7 @@ def faculty_fellowships():
     current_prefs = get_faculty_preferences(fellowship_id)
     return render_template('faculty_fellowships.html', fellowship_data=fellowship_data, fellowship_id=fellowship_id, preferences=current_prefs)
 
-@app.route('/faculty/applicants')
+@fellowship_bp.route('/faculty/applicants')
 @role_required('faculty')
 def faculty_all_applicants():
     """
@@ -264,7 +192,7 @@ def faculty_all_applicants():
 
     return render_template('fellowship_applicants.html', fellowship_data=fellowship_data)
 
-@app.route('/faculty/fellowship/<int:fellowship_id>/applicants')
+@fellowship_bp.route('/faculty/fellowship/<int:fellowship_id>/applicants')
 @role_required('faculty')
 def faculty_fellowship_applicants(fellowship_id):
 
@@ -277,7 +205,7 @@ def faculty_fellowship_applicants(fellowship_id):
     current_prefs = get_faculty_preferences(fellowship_id)
     pref_dict = {student_net_id: rank for student_net_id, rank in current_prefs}
     if pref_dict:
-        applicants = sorted(applicants, key=lambda app: pref_dict.get(app.student_net_id, float('inf')))
+        applicants = sorted(applicants, key=lambda app: pref_dict.get(current_app.student_net_id, float('inf')))
 
     return render_template(
         'fellowship_applicants.html',
@@ -287,7 +215,7 @@ def faculty_fellowship_applicants(fellowship_id):
     )
 
 # apply for fellowships
-@app.route('/fellowships/apply/<int:fellowship_id>', methods=['GET', 'POST'])
+@fellowship_bp.route('/fellowships/apply/<int:fellowship_id>', methods=['GET', 'POST'])
 @role_required('student')
 def apply_fellowship(fellowship_id):
     if request.method == 'POST':
@@ -333,12 +261,12 @@ def apply_fellowship(fellowship_id):
 
             return render_template("apply_fellowship.html", fellowship=fellowship, resume_info=resume_info)
 
-@app.route('/view-resume/<student_net_id>')
+@fellowship_bp.route('/view-resume/<student_net_id>')
 @login_required
 def view_resume_student(student_net_id):
     if current_user.role != 'faculty':
         flash("You are not authorized to view student résumés.", "danger")
-        return redirect(url_for('index'))
+        return redirect(url_for('fellowship.index'))
 
     resume_info = get_student_resume(student_net_id)
 
@@ -365,7 +293,7 @@ def _handle_student_ranking(student_net_id):
         flash("Please rank at least one fellowship.", "warning")
 
 
-@app.route('/applications', methods=['GET', 'POST'])
+@fellowship_bp.route('/applications', methods=['GET', 'POST'])
 @login_required
 def applications():
     student_net_id = current_user.net_id
@@ -373,20 +301,20 @@ def applications():
     student_preferences = get_student_preferences(student_net_id)
     if request.method == 'POST':
         _handle_student_ranking(student_net_id)
-        return redirect(url_for('applications'))
+        return redirect(url_for('fellowship.applications'))
     return render_template('applications.html', applications_list=apps, student_preferences=student_preferences)
 
-@app.route('/student')
+@fellowship_bp.route('/student')
 def student():
     analytics_client.log_event("student_signup_click", "signup_box_test", g.visitor_id)
     return render_template('register.html', role="Student")
 
-@app.route('/lab_member')
+@fellowship_bp.route('/lab_member')
 def lab_member():
     analytics_client.log_event("lab_member_signup_click", "signup_box_test", g.visitor_id)
     return render_template('register.html', role="Faculty")
 
-@app.route('/add_fellowship', methods=['GET', 'POST'])
+@fellowship_bp.route('/add_fellowship', methods=['GET', 'POST'])
 @role_required('faculty')
 def add_fellowship():
     if request.method == 'POST':
@@ -424,13 +352,13 @@ def add_fellowship():
 
                 conn.commit()
                 notify_users(fellow_name, class_years)
-                return redirect(url_for('fellowships'))
+                return redirect(url_for('fellowship.fellowships'))
 
     fellowship_id = _get_faculty_fellowship_id()
     return render_template('add_fellowships.html', fellowship_id=fellowship_id)
 
 
-@app.route('/register', methods=['POST'])
+@fellowship_bp.route('/register', methods=['POST'])
 def register():
     first_name = request.form['first_name']
     last_name = request.form['last_name']
@@ -459,7 +387,7 @@ def register():
                     ''',(net_id, class_year, major))
                     conn.commit()
             send_signup_email(email, first_name)
-            return redirect(url_for('profile'))
+            return redirect(url_for('fellowship.profile'))
     elif role == "Faculty":
         discipline = request.form['discipline']
         lab_name = request.form['lab_name']
@@ -487,9 +415,9 @@ def register():
                     ''', (lab_name, lab_description, lab_website, lab_location, net_id))
                     conn.commit()
             send_signup_email(email, first_name)
-            return redirect(url_for('profile'))
+            return redirect(url_for('fellowship.profile'))
 
-@app.route('/login', methods=['GET', 'POST'])
+@fellowship_bp.route('/login', methods=['GET', 'POST'])
 def login():
     if request.method == 'POST':
         net_id = request.form['net_id']
@@ -498,22 +426,22 @@ def login():
         if user:
             remember = 'remember' in request.form
             login_user(user, remember=remember)
-            return redirect(url_for('profile'))
+            return redirect(url_for('fellowship.profile'))
         else:
             return render_template('login.html', msg="Invalid Net ID or Password")
     if not current_user.is_authenticated:
         return render_template('login.html', msg="")
     else:
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
-@app.route('/logout')
+@fellowship_bp.route('/logout')
 @login_required
 def logout():
     logout_user()
     flash("You have been logged out.", "info")
-    return redirect(url_for('index'))
+    return redirect(url_for('fellowship.index'))
 
-@app.route('/forgot-password', methods=['GET', 'POST'])
+@fellowship_bp.route('/forgot-password', methods=['GET', 'POST'])
 def forgot_password():
     if request.method == 'POST':
         email = request.form['email']
@@ -530,7 +458,7 @@ def forgot_password():
 
     return render_template('forgot_password.html')
 
-@app.route('/reset/<token>', methods=['GET', 'POST'])
+@fellowship_bp.route('/reset/<token>', methods=['GET', 'POST'])
 def reset_password(token):
     email = verify_reset_token(token)
 
@@ -561,7 +489,7 @@ def reset_password(token):
 
     return render_template('reset_password.html')
 
-@app.route('/profile')
+@fellowship_bp.route('/profile')
 @login_required
 def profile():
     resume_info = get_student_resume(current_user.net_id)
@@ -593,7 +521,7 @@ def profile():
     fellowship_id = _get_faculty_fellowship_id() if current_user.role == 'faculty' else None
     return render_template('profile.html', user=current_user, resume_info=resume_info, student_info=student_info, faculty_info=faculty_info, fellowship_id=fellowship_id, email_subscribed=email_subscribed)
 
-@app.route('/change-password', methods=['GET', 'POST'])
+@fellowship_bp.route('/change-password', methods=['GET', 'POST'])
 @login_required
 def change_password():
     if request.method == 'POST':
@@ -626,27 +554,27 @@ def change_password():
             conn.commit()
 
         flash("Password updated successfully.", "success")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     return render_template('change_password.html')
 
-@app.route('/upload-resume-apply/<int:fellowship_id>', methods=['POST'])
+@fellowship_bp.route('/upload-resume-apply/<int:fellowship_id>', methods=['POST'])
 @login_required
 def upload_resume_application(fellowship_id):
 
     if 'resume' not in request.files:
         flash("No file selected", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     file = request.files['resume']
 
     if file.filename == '':
         flash("No file selected", "error")
-        return redirect(url_for('apply_fellowship', fellowship_id=fellowship_id))
+        return redirect(url_for('fellowship.apply_fellowship', fellowship_id=fellowship_id))
 
     if not file.filename.lower().endswith('.pdf'):
         flash("Only PDF files are allowed", "error")
-        return redirect(url_for('apply_fellowship', fellowship_id=fellowship_id))
+        return redirect(url_for('fellowship.apply_fellowship', fellowship_id=fellowship_id))
 
     file.seek(0, 2)
     file_size = file.tell()
@@ -654,7 +582,7 @@ def upload_resume_application(fellowship_id):
 
     if file_size > 10 * 1024 * 1024:
         flash("File size must be less than 10 MB", "error")
-        return redirect(url_for('apply_fellowship', fellowship_id=fellowship_id))
+        return redirect(url_for('fellowship.apply_fellowship', fellowship_id=fellowship_id))
 
     resume_data = file.read()
     filename = secure_filename(file.filename)
@@ -664,24 +592,24 @@ def upload_resume_application(fellowship_id):
     else:
         flash("Failed to upload resume", "error")
 
-    return redirect(url_for('apply_fellowship', fellowship_id=fellowship_id))
+    return redirect(url_for('fellowship.apply_fellowship', fellowship_id=fellowship_id))
 
-@app.route('/upload-resume', methods=['POST'])
+@fellowship_bp.route('/upload-resume', methods=['POST'])
 @login_required
 def upload_resume():
     if 'resume' not in request.files:
         flash("No file selected", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     file = request.files['resume']
 
     if file.filename == '':
         flash("No file selected", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     if not file.filename.lower().endswith('.pdf'):
         flash("Only PDF files are allowed", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     file.seek(0, 2)  
     file_size = file.tell()
@@ -689,7 +617,7 @@ def upload_resume():
 
     if file_size > 10 * 1024 * 1024:
         flash("File size must be less than 10 MB", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     resume_data = file.read()
     filename = secure_filename(file.filename)
@@ -699,9 +627,9 @@ def upload_resume():
     else:
         flash("Failed to upload resume", "error")
 
-    return redirect(url_for('profile'))
+    return redirect(url_for('fellowship.profile'))
 
-@app.route('/view-resume')
+@fellowship_bp.route('/view-resume')
 @login_required
 def view_resume():
     resume_info = get_student_resume(current_user.net_id)
@@ -718,13 +646,13 @@ def view_resume():
         headers={"Content-Disposition": f"inline; filename={filename}"}
     )
 
-@app.route('/download-resume')
+@fellowship_bp.route('/download-resume')
 @login_required
 def download_resume():
     resume_info = get_student_resume(current_user.net_id)
     if not resume_info:
         flash("No resume found", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     return send_file(
         io.BytesIO(resume_info['data']),
@@ -733,7 +661,7 @@ def download_resume():
         download_name=resume_info['filename']
     )
 
-@app.route('/update-profile', methods=['POST'])
+@fellowship_bp.route('/update-profile', methods=['POST'])
 @login_required
 def update_profile():
     first_name = request.form.get('first_name', '').strip()
@@ -741,7 +669,7 @@ def update_profile():
 
     if not first_name or not last_name:
         flash("First name and last name are required", "error")
-        return redirect(url_for('profile'))
+        return redirect(url_for('fellowship.profile'))
 
     try:
         with closing(connect('labsatyale.sqlite', timeout=10.0)) as conn:
@@ -780,21 +708,21 @@ def update_profile():
         flash("Failed to update profile", "error")
         print(f"Error updating profile: {e}")
 
-    return redirect(url_for('profile'))
+    return redirect(url_for('fellowship.profile'))
 
-@app.route('/rank-fellowships', methods=['GET', 'POST'])
+@fellowship_bp.route('/rank-fellowships', methods=['GET', 'POST'])
 @login_required
 def rank_fellowships():
     if current_user.role != 'student':
-        return redirect(url_for('index'))
+        return redirect(url_for('fellowship.index'))
 
-    return redirect(url_for('applications'))
+    return redirect(url_for('fellowship.applications'))
 
-@app.route('/run-matching', methods=['POST'])
+@fellowship_bp.route('/run-matching', methods=['POST'])
 @login_required
 def run_matching_route():
     if current_user.role != 'faculty':
-        return redirect(url_for('index'))
+        return redirect(url_for('fellowship.index'))
 
     try:
         matches = run_matching()
@@ -803,14 +731,14 @@ def run_matching_route():
     except Exception as e:
         print(f"Matching error: {e}")
 
-    return redirect(url_for('view_matches'))
+    return redirect(url_for('fellowship.view_matches'))
 
 
-@app.route('/matches', methods=['GET'])
+@fellowship_bp.route('/matches', methods=['GET'])
 @login_required
 def view_matches():
     if current_user.role != 'faculty':
-        return redirect(url_for('index'))
+        return redirect(url_for('fellowship.index'))
 
     faculty_net_id = current_user.net_id
     fellowships = get_fellowships_by_faculty(faculty_net_id)
@@ -908,7 +836,7 @@ def verify_reset_token(token, expiration=3600):
 
 def send_password_reset_email(email):
     token = generate_reset_token(email)
-    reset_url = url_for('reset_password', token=token, _external=True)
+    reset_url = url_for('fellowship.reset_password', token=token, _external=True)
 
     smtp_email = os.environ.get("SMTP_EMAIL")
     smtp_password = os.environ.get("SMTP_PASSWORD")

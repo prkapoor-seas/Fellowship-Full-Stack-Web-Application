@@ -58,7 +58,7 @@ spec:
           imagePullPolicy: Never
           workingDir: /data
           command: ["gunicorn", "--pythonpath", "/app", "--workers", "2",
-                    "--bind", "0.0.0.0:8080", "fellowship:app"]
+                    "--bind", "0.0.0.0:8080", "web:create_app()"]
           ports:
             - containerPort: 8080
           env:
