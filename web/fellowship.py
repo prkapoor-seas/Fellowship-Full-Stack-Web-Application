@@ -15,6 +15,7 @@ from .database import get_faculty_information, get_labs_information, get_fellows
     subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships
 from . import analytics_client
 from .decorators import role_required
+from .exceptions import FellowshipNotFoundError, DuplicateApplicationError
 from .matching import run_matching
 from flask_login import login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash
@@ -28,6 +29,7 @@ from email.mime.application import MIMEApplication
 from email.mime.multipart import MIMEMultipart
 import smtplib
 
+from .services.application_service import apply_for_fellowship
 
 fellowship_bp = Blueprint("fellowship", __name__)
 
@@ -219,26 +221,14 @@ def faculty_fellowship_applicants(fellowship_id):
 @role_required('student')
 def apply_fellowship(fellowship_id):
     if request.method == 'POST':
-        fellowship = get_fellowship_by_id(fellowship_id)
-        resume_info = get_student_resume(current_user.net_id)
-
-        if not fellowship:
-            return "Fellowship not found", 404
-
         student_net_id = current_user.net_id
         questions = request.form.get('questions', '')
-
-        with connect('labsatyale.sqlite', isolation_level=None, uri=True) as conn:
-            with closing(conn.cursor()) as cursor:
-                try:
-                    cursor.execute("""
-                                   INSERT INTO applications (fellowship_id, student_net_id, questions)
-                                   VALUES (?, ?, ?)
-                               """, (fellowship_id, student_net_id, questions))
-                    conn.commit()
-                except Exception as e:
-                    return "You have already applied to this fellowship."
-
+        try:
+            fellowship = apply_for_fellowship(fellowship_id, student_net_id, questions)
+        except FellowshipNotFoundError:
+            return "Fellowship not found", 404
+        except DuplicateApplicationError:
+            return "You have already applied to this fellowship.", 409
         return render_template("apply_success.html", fellowship=fellowship)
     else:
         # get fellowship_by_id
