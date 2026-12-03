@@ -86,7 +86,21 @@
 
         <div class="form-row">
           <label for="description">Job Description:</label>
-          <textarea id="description" name="description" rows="6"></textarea>
+
+          <div class="description-container">
+            <div class="description-editor">
+              <textarea
+                id="description"
+                name="description"
+                rows="6"
+              ></textarea>
+              <div class="description-actions">
+                <button type="button" id="generate-ai" class="ai-btn">
+                  ✨ Generate with AI
+                </button>
+              </div>
+            </div>
+          </div>
         </div>
 
         <div class="form-row">

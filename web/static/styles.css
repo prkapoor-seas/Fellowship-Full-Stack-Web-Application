@@ -852,3 +852,55 @@ th.sortable.desc::after {
   padding: 0 32px;
   overflow-x: auto;
 }
+
+.ai-btn {
+    background-color: #6366f1;
+    color: white;
+    border: none;
+    border-radius: 6px;
+    padding: 8px 12px;
+    cursor: pointer;
+    font-size: 13px;
+}
+
+.ai-btn:hover {
+    background-color: #4f46e5;
+}
+
+.description-container {
+  width: 60%;
+  min-width: 0;
+}
+
+.description-editor {
+  overflow: hidden;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: #fff;
+  transition: border-color 0.2s, box-shadow 0.2s;
+}
+
+.description-editor:focus-within {
+  border-color: var(--accent-blue);
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
+.form-row .description-container textarea {
+  display: block;
+  width: 100%;
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
+
+.form-row .description-container textarea:focus {
+  box-shadow: none;
+}
+
+.description-actions {
+  display: flex;
+  justify-content: flex-end;
+  padding: 8px 10px;
+  border-top: 1px solid var(--border-color);
+  background: #f8fafc;
+}

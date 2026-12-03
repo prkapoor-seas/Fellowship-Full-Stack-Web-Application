@@ -933,4 +933,13 @@ If you did not request this, you can safely ignore this email.
     smtp.sendmail(smtp_email, email, msg.as_string())
     smtp.quit()
 
+# @app.route('fellowships/generate_description', method=['POST'])
+# @login_required
+# def generate_description():
+#     if request.method == 'POST':
+#         lab_num = request.form['lab_num']
+
+
+
+
 
