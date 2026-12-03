@@ -133,11 +133,11 @@
     <table class="result-table">
       <thead>
         <tr>
-          <th>Lab Name</th>
+          <th class="col-title">Lab Name</th>
           <th>Faculty Name</th>
           <th>Faculty Email</th>
           <th>Field</th>
-          <th>Description</th>
+          <th class="col-desc">Description</th>
           <th>Website</th>
           <th>Location</th>
         </tr>
@@ -156,7 +156,7 @@
           data-website="{{ lab.get_website() }}"
           data-location="{{ lab.get_location() }}"
         >
-          <td>
+          <td class="col-title">
             {{ lab.get_lab_name() }}
           </td>
 

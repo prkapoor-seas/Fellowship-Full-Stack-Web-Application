@@ -454,30 +454,32 @@ h3 {
 
 /* ---- Browse tables: labs / fellowships / faculty ---- */
 .table-wrap {
-  max-width: 1360px;
-  width: calc(100% - 48px);
+  width: calc(100vw - 32px);
+  max-width: none;
+  box-sizing: border-box;
   margin: 16px auto 14px;
   background: #fff;
   border: 1px solid var(--border-color);
   border-radius: var(--radius-md);
   box-shadow: var(--shadow-lg);
-  overflow-x: auto;             /* only horizontal, for very wide tables on small screens */
+  overflow: hidden;
 }
 
 .result-table {
   border-collapse: separate;
   border-spacing: 0;
   width: 100%;
-  min-width: 760px;
+  min-width: 0;
   font-size: 1.02rem;
 }
 
 .result-table th,
 .result-table td {
-  padding: 18px 24px;
+  padding: 18px clamp(10px, 1.25vw, 24px);
   text-align: left;
   vertical-align: top;
   border-bottom: 1px solid var(--border-color);
+  overflow-wrap: break-word;
 }
 
 .result-table thead th {
@@ -510,15 +512,33 @@ h3 {
   border-bottom: 0;
 }
 
-.result-table td.col-desc {
-  max-width: 420px;
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
+.result-table .col-title {
+  width: clamp(140px, 14vw, 220px);
+}
+
+.result-table .col-desc {
+  width: clamp(220px, 24vw, 440px);
+  white-space: normal;
+  overflow-wrap: anywhere;
 }
 
 .result-table a {
   color: var(--primary-blue);
+}
+
+.result-table a.btn-primary {
+  color: #fff;
+}
+
+@media (max-width: 760px) {
+  .table-wrap {
+    width: calc(100vw - 24px);
+    overflow-x: auto;
+  }
+
+  .result-table {
+    min-width: 760px;
+  }
 }
 
 .no-results {

@@ -60,22 +60,23 @@
       </div>
     </header>
 
-    <main class="container">
+    <main>
     {% include "_flashes.html" %}
 
       <h1>My Applications</h1>
 
       {% if applications_list|length == 0 %}
-      <p>You have not applied to any fellowships yet.</p>
+      <p class="no-results">You have not applied to any fellowships yet.</p>
       {% else %}
+      <div class="table-wrap" data-page-size="5">
       <table class="result-table">
         <thead>
           <tr>
-            <th>Fellowship Name</th>
+            <th class="col-title">Fellowship Name</th>
             <th>Lab Name</th>
             <th>Faculty Name</th>
             <th>Class Years</th>
-            <th>Description</th>
+            <th class="col-desc">Description</th>
             <th>Deadline</th>
             <th>Stipend</th>
             <th>Status</th>
@@ -87,11 +88,11 @@
         <tbody>
           {% for app in applications_list %}
           <tr>
-            <td>{{ app.get_fellowship_name() }}</td>
+            <td class="col-title">{{ app.get_fellowship_name() }}</td>
             <td>{{ app.get_lab_name() }}</td>
             <td>{{ app.get_faculty_name() }}</td>
             <td>{{ app.get_class_years().replace(",", "<br />")|safe }}</td>
-            <td>{{ app.get_description() }}</td>
+            <td class="col-desc">{{ app.get_description() }}</td>
             <td>{{ app.get_deadline() }}</td>
             <td>${{ app.get_stipend() }}</td>
             <td>{{ app.get_status() }}</td>
@@ -116,8 +117,10 @@
           {% endfor %}
         </tbody>
       </table>
+      </div>
 
       <section
+        class="container"
         style="
           margin-top: 40px;
           padding: 20px;
@@ -277,5 +280,6 @@
       </section>
       {% endif %}
     </main>
+    <script src="{{ url_for('static', filename='table.js') }}"></script>
   </body>
 </html>

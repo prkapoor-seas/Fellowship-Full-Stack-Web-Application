@@ -76,14 +76,15 @@
       You have no saved fellowships.
     </p>
     {% else %}
+    <div class="table-wrap" data-page-size="5">
     <table class="result-table">
       <thead>
         <tr>
-          <th>Fellowship Name</th>
+          <th class="col-title">Fellowship Name</th>
           <th>Lab Name</th>
           <th>Faculty Name</th>
           <th>Class Years</th>
-          <th>Description</th>
+          <th class="col-desc">Description</th>
           <th class="sortable" data-column="deadline">Deadline</th>
           <th class="sortable" data-column="stipend">Stipend</th>
           {% if current_user.role == 'student' %}
@@ -105,11 +106,11 @@
           data-deadline="{{ f.get_deadline() }}"
           data-stipend="{{ f.get_stipend() }}"
         >
-          <td>{{f.get_fellowship_name()}}</td>
+          <td class="col-title">{{f.get_fellowship_name()}}</td>
           <td>{{f.get_lab_name()}}</td>
           <td>{{f.get_faculty_name()}}</td>
           <td>{{ f.get_class_years().replace(",", "<br />")|safe }}</td>
-          <td>{{ f.get_description() }}</td>
+          <td class="col-desc">{{ f.get_description() }}</td>
           <td>{{ f.get_deadline() }}</td>
           <td>${{ f.get_stipend() }}</td>
           {% if current_user.role == 'student' %}
@@ -136,6 +137,7 @@
         {% endfor %}
       </tbody>
     </table>
+    </div>
     {% endif %}
     <div id="modal" class="modal-overlay">
       <div class="modal-card">
@@ -159,6 +161,7 @@
         {% endif %}
       </div>
     </div>
+    <script src="{{ url_for('static', filename='table.js') }}"></script>
     <script>
       (function () {
         const modal = document.getElementById("modal");
