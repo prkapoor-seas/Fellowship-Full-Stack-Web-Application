@@ -231,7 +231,12 @@
           </select>
         </div>
 
-        {% set class_year_list = ['2029', '2028', '2027', '2026'] %}
+        {% set class_year_list = [
+          ('2029', 'Freshman'),
+          ('2028', 'Sophomore'),
+          ('2027', 'Junior'),
+          ('2026', 'Senior')
+        ] %}
         <div class="form-row">
           <label for="class-year-input">Class Year:</label>
           <select
@@ -239,10 +244,11 @@
             name="class_year"
           >
             <option value="" {% if not student_info.class_year %}selected{% endif %}>Select class year</option>
-            {% for class_year in class_year_list %}
-            <option value="{{ class_year }}" {% if student_info.class_year == class_year %}selected{% endif %}>{{ class_year }}</option>
+            {% for class_year, standing in class_year_list %}
+            <option value="{{ class_year }}" {% if student_info.class_year|string == class_year %}selected{% endif %}>{{ standing }}</option>
             {% endfor %}
-            {% if student_info.class_year and student_info.class_year not in class_year_list %}
+            {% set known_class_years = class_year_list | map(attribute=0) | list %}
+            {% if student_info.class_year and student_info.class_year|string not in known_class_years %}
             <option value="{{ student_info.class_year }}" selected>{{ student_info.class_year }}</option>
             {% endif %}
           </select>

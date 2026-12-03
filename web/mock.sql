@@ -28,10 +28,10 @@ INSERT INTO labs (lab_name, description, website, location, faculty_net_id) VALU
 
 -- FELLOWSHIPS (linked to the lab above)
 INSERT INTO fellowships (lab_num, name, class_years, description, deadline, stipend) VALUES
-(1, 'Yale Full Stack Fellowship', '2026,2027', 
+(1, 'Yale Full Stack Fellowship', 'Senior,Junior',
  'Summer fellowship focused on full stack development.', 
  '2025-12-01', 5000),
-(2, 'First Year Fellowship', '2027', 'The Yale College First-Year Summer Research Fellowship in the Sciences and Engineering seeks to promote the academic development of promising students through engagement in original scientific and engineering research projects.', '2026-03-06', 5000);
+(2, 'First Year Fellowship', 'Junior', 'The Yale College First-Year Summer Research Fellowship in the Sciences and Engineering seeks to promote the academic development of promising students through engagement in original scientific and engineering research projects.', '2026-03-06', 5000);
 
 -- APPLICATIONS (students applying to that fellowship)
 INSERT INTO applications (fellowship_id, student_net_id, status, questions) VALUES

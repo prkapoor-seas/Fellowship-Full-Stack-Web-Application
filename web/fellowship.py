@@ -395,13 +395,9 @@ def add_fellowship():
         deadline = request.form.get('deadline')
         stipend = request.form.get('stipend')
         class_years = request.form.getlist('class_year[]')
-        years = ""
-        count = 0
-        for year in class_years:
-            years += str(year)
-            if count != len(class_years)-1:
-                years += ","
-            count += 1
+        allowed_standings = {'Freshman', 'Sophomore', 'Junior', 'Senior'}
+        class_years = [year for year in class_years if year in allowed_standings]
+        years = ",".join(class_years)
         with connect('labsatyale.sqlite', isolation_level=None, uri=True) as conn:
             with closing(conn.cursor()) as cursor:
                 query = '''SELECT l.lab_num , l.lab_name,

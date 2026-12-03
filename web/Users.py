@@ -14,6 +14,22 @@ Classes:
 from flask_login import UserMixin
 
 
+CLASS_YEAR_LABELS = {
+    "2026": "Senior",
+    "2027": "Junior",
+    "2028": "Sophomore",
+    "2029": "Freshman",
+}
+
+
+def format_class_years(class_years):
+    """Return display labels for CSV eligibility values, including legacy years."""
+    if not class_years:
+        return ""
+    values = (value.strip() for value in str(class_years).split(","))
+    return ",".join(CLASS_YEAR_LABELS.get(value, value) for value in values if value)
+
+
 # add class application
 #fellowship info with apply?
 
@@ -261,7 +277,7 @@ class Fellowship:
 
     def get_class_years(self):
         """Return eligible class years for the fellowship."""
-        return self.class_years
+        return format_class_years(self.class_years)
 
     def get_description(self):
         """Return the fellowship description."""
@@ -330,7 +346,7 @@ class Application:
     def get_fellowship_name(self): return self.fellowship_name
     def get_lab_name(self): return self.lab_name
     def get_faculty_name(self): return self.faculty_name
-    def get_class_years(self): return self.class_years
+    def get_class_years(self): return format_class_years(self.class_years)
     def get_description(self): return self.description
     def get_deadline(self): return self.deadline
     def get_stipend(self): return self.stipend

@@ -420,6 +420,25 @@ body.modal-open {
   background: #fff;
 }
 
+.form-row textarea {
+  box-sizing: border-box;
+  width: 60%;
+  min-height: 140px;
+  padding: 12px 14px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  font: inherit;
+  line-height: 1.5;
+  resize: vertical;
+  background: #fff;
+}
+
+.form-row textarea:focus {
+  border-color: var(--accent-blue);
+  outline: none;
+  box-shadow: 0 0 0 3px rgba(59, 130, 246, 0.1);
+}
+
 .form-row input:focus {
   border-color: var(--accent-blue);
   outline: none;
@@ -686,6 +705,59 @@ select {
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 
+.multi-select {
+  position: relative;
+  width: 60%;
+}
+
+.multi-select summary {
+  box-sizing: border-box;
+  padding: 10px 36px 10px 12px;
+  border: 1px solid #b0bec5;
+  border-radius: 8px;
+  background: #fff;
+  cursor: pointer;
+  list-style: none;
+}
+
+.multi-select summary::-webkit-details-marker {
+  display: none;
+}
+
+.multi-select summary::after {
+  content: "▾";
+  position: absolute;
+  right: 12px;
+}
+
+.multi-select-options {
+  position: absolute;
+  z-index: 20;
+  box-sizing: border-box;
+  width: 100%;
+  margin-top: 4px;
+  padding: 6px;
+  border: 1px solid var(--border-color);
+  border-radius: 8px;
+  background: #fff;
+  box-shadow: var(--shadow-md);
+}
+
+.form-row .multi-select-options label {
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  padding: 8px 10px;
+  cursor: pointer;
+}
+
+.form-row .multi-select-options input {
+  width: auto;
+  margin: 0;
+}
+
 .checkbox-group {
   display: flex;
   gap: 10px;
@@ -698,8 +770,9 @@ select {
 }
 
 th.sortable {
+  position: relative;
   cursor: pointer;
-  padding-right: 24px;
+  padding-right: 30px;
 }
 
 .result-table thead th.sortable:hover {
@@ -709,7 +782,9 @@ th.sortable {
 th.sortable::after {
   content: "▼";
   position: absolute;
-  right: 6px;
+  top: 50%;
+  right: 10px;
+  transform: translateY(-50%);
   font-size: 0.8rem;
   opacity: 0.4;
 }

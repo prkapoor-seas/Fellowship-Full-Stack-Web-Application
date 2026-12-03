@@ -122,13 +122,18 @@
           </select>
         </div>
 
-        {% set class_year_list = ['2029', '2028', '2027', '2026'] %}
+        {% set class_year_list = [
+          ('2029', 'Freshman'),
+          ('2028', 'Sophomore'),
+          ('2027', 'Junior'),
+          ('2026', 'Senior')
+        ] %}
         <div class="form-row">
           <label for="class-year-input">Class Year:</label>
           <select id="class-year-input" name="class_year">
             <option value="" selected>Select class year</option>
-            {% for class_year in class_year_list %}
-            <option value="{{ class_year }}">{{ class_year }}</option>
+            {% for class_year, standing in class_year_list %}
+            <option value="{{ class_year }}">{{ standing }}</option>
             {% endfor %}
           </select>
         </div>

@@ -72,30 +72,21 @@
         </div>
 
         <div class="form-row">
-          <label>Class Year:</label>
-          <div class="checkbox-group">
-            <label
-              ><input type="checkbox" name="class_year[]" value="2026" />
-              2026</label
-            >
-            <label
-              ><input type="checkbox" name="class_year[]" value="2027" />
-              2027</label
-            >
-            <label
-              ><input type="checkbox" name="class_year[]" value="2028" />
-              2028</label
-            >
-            <label
-              ><input type="checkbox" name="class_year[]" value="2029" />
-              2029</label
-            >
-          </div>
+          <label>Class Years:</label>
+          <details class="multi-select" id="class-year-input">
+            <summary>Select class years</summary>
+            <div class="multi-select-options">
+              <label><input type="checkbox" name="class_year[]" value="Freshman" /> Freshman</label>
+              <label><input type="checkbox" name="class_year[]" value="Sophomore" /> Sophomore</label>
+              <label><input type="checkbox" name="class_year[]" value="Junior" /> Junior</label>
+              <label><input type="checkbox" name="class_year[]" value="Senior" /> Senior</label>
+            </div>
+          </details>
         </div>
 
         <div class="form-row">
-          <label for="description">Description:</label>
-          <input type="text" id="description" name="description" />
+          <label for="description">Job Description:</label>
+          <textarea id="description" name="description" rows="6"></textarea>
         </div>
 
         <div class="form-row">
@@ -117,5 +108,25 @@
         {% endif %}
       </form>
     </div>
+    <script>
+      (function () {
+        const dropdown = document.getElementById("class-year-input");
+        const summary = dropdown.querySelector("summary");
+        const checkboxes = dropdown.querySelectorAll('input[type="checkbox"]');
+
+        function updateSummary() {
+          const selected = Array.from(checkboxes)
+            .filter((checkbox) => checkbox.checked)
+            .map((checkbox) => checkbox.value);
+          summary.textContent = selected.length
+            ? selected.join(", ")
+            : "Select class years";
+        }
+
+        checkboxes.forEach((checkbox) =>
+          checkbox.addEventListener("change", updateSummary),
+        );
+      })();
+    </script>
   </body>
 </html>
