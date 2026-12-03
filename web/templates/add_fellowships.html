@@ -141,6 +141,33 @@
           checkbox.addEventListener("change", updateSummary),
         );
       })();
+
+      document.getElementById("generate-ai").addEventListener("click", async () => {
+        const button = document.getElementById("generate-ai");
+
+        button.disabled = true;
+        button.textContent = "Generating...";
+
+        try {
+            const response = await fetch("/fellowships/generate_description", {
+                method: "POST"
+            });
+
+            if (!response.ok) {
+                throw new Error("Generation failed");
+            }
+
+            const data = await response.json();
+
+            document.getElementById("description").value = data.description;
+
+        } catch (error) {
+            alert("Unable to generate description.");
+        } finally {
+            button.disabled = false;
+            button.textContent = "✨ Generate with AI";
+        }
+    });
     </script>
   </body>
 </html>
