@@ -1014,6 +1014,9 @@ def generate_job_description(website_content):
 
             Return only the job description in plain text,
             approximately 150-200 words.
+            
+            Do so keeping in mind that the job description is for 
+            a fellowship application portal for Yale University students.
             """
         ),
         contents=json.dumps(website_content)
@@ -1040,8 +1043,3 @@ def generate_description():
     content = generate_job_description(website_content)
 
     return jsonify({'description': content})
-
-
-
-
-
