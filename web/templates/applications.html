@@ -76,7 +76,6 @@
             <th>Lab Name</th>
             <th>Faculty Name</th>
             <th>Class Years</th>
-            <th class="col-desc">Description</th>
             <th>Deadline</th>
             <th>Stipend</th>
             <th>Status</th>
@@ -92,8 +91,7 @@
             <td>{{ app.get_lab_name() }}</td>
             <td>{{ app.get_faculty_name() }}</td>
             <td>{{ app.get_class_years().replace(",", "<br />")|safe }}</td>
-            <td class="col-desc">{{ app.get_description() }}</td>
-            <td>{{ app.get_deadline() }}</td>
+            <td>{{ app.get_formatted_deadline() }}</td>
             <td>${{ app.get_stipend() }}</td>
             <td>{{ app.get_status() }}</td>
             <td>{{ app.get_applied_at() }}</td>

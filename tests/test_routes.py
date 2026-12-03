@@ -101,6 +101,12 @@ class FakeFellowship:
 
     def get_deadline(self):
         return self._deadline
+
+    def get_formatted_deadline(self):
+        return "Jan 1, 2024"
+
+    def get_lab_website(self):
+        return "https://example.com/lab"
     
     def get_stipend(self):
         return self._stipend
@@ -135,7 +141,7 @@ def test_fellowship_page_renders(client, monkeypatch):
     html = resp.data.decode("utf-8")
     assert "Fellowship something something" in html
     assert "Test fellowship stuff" in html
-    assert "2024-01-01" in html
+    assert "Jan 1, 2024" in html
     assert "$9999" in html
     assert "2025" in html
 

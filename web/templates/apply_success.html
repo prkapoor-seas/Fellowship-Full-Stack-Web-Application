@@ -65,7 +65,7 @@
         Lab: {{ fellowship.get_lab_name() }} | Faculty: {{
         fellowship.get_faculty_name() }}
       </p>
-      <p>Deadline: {{ fellowship.get_deadline() }}</p>
+      <p>Deadline: {{ fellowship.get_formatted_deadline() }}</p>
 
       <a href="{{ url_for('fellowships') }}">Back to Fellowship List</a>
     </div>

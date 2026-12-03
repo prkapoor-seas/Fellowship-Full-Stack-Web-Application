@@ -43,7 +43,14 @@
 
     <h2>Apply for {{ fellowship.get_fellowship_name() }}</h2>
     <p><strong>Lab:</strong> {{ fellowship.get_lab_name() }} | <strong>Faculty:</strong> {{ fellowship.get_faculty_name() }}</p>
-    <p><strong>Deadline:</strong> {{ fellowship.get_deadline() }}</p>
+    <p><strong>Lab Website:</strong> <a href="{{ fellowship.get_lab_website() }}" target="_blank" rel="noopener noreferrer">Visit Website</a></p>
+    <p><strong>Class Years:</strong> {{ fellowship.get_class_years().replace(",", ", ") }}</p>
+    <p><strong>Deadline:</strong> {{ fellowship.get_formatted_deadline() }}</p>
+
+    <section class="application-description">
+      <h3>Job Description</h3>
+      <p>{{ fellowship.get_description() }}</p>
+    </section>
 
     <form id="resume-form" enctype="multipart/form-data" method="POST" action="{{ url_for('upload_resume_application', fellowship_id=fellowship.get_fellowship_id()) }}" style="margin-top: 20px;">
         {% if resume_info %}

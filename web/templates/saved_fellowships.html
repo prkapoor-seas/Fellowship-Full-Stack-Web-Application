@@ -84,7 +84,7 @@
           <th>Lab Name</th>
           <th>Faculty Name</th>
           <th>Class Years</th>
-          <th class="col-desc">Description</th>
+          <th>Lab Website</th>
           <th class="sortable" data-column="deadline">Deadline</th>
           <th class="sortable" data-column="stipend">Stipend</th>
           {% if current_user.role == 'student' %}
@@ -104,14 +104,22 @@
           data-class="{{  f.get_class_years() }}"
           data-description="{{ f.get_description() }}"
           data-deadline="{{ f.get_deadline() }}"
+          data-deadline-display="{{ f.get_formatted_deadline() }}"
+          data-lab-website="{{ f.get_lab_website() }}"
           data-stipend="{{ f.get_stipend() }}"
         >
           <td class="col-title">{{f.get_fellowship_name()}}</td>
           <td>{{f.get_lab_name()}}</td>
           <td>{{f.get_faculty_name()}}</td>
           <td>{{ f.get_class_years().replace(",", "<br />")|safe }}</td>
-          <td class="col-desc">{{ f.get_description() }}</td>
-          <td>{{ f.get_deadline() }}</td>
+          <td>
+            {% if f.get_lab_website() %}
+            <a href="{{ f.get_lab_website() }}" target="_blank" rel="noopener noreferrer">Visit Website</a>
+            {% else %}
+            Not available
+            {% endif %}
+          </td>
+          <td>{{ f.get_formatted_deadline() }}</td>
           <td>${{ f.get_stipend() }}</td>
           {% if current_user.role == 'student' %}
           <td>
@@ -150,6 +158,7 @@
         <p>
           <strong>PI:</strong> <span id="modal-faculty"></span><br />
           <strong>Lab Name:</strong> <span id="modal-lab"></span><br />
+          <strong>Lab Website:</strong> <a id="modal-lab-website" target="_blank" rel="noopener noreferrer"></a><br />
           <strong>Class Years:</strong> <span id="modal-class"></span><br />
           <strong>Deadline:</strong> <span id="modal-deadline"></span><br />
           <strong>Stipend:</strong> <span id="modal-stipend"></span>
@@ -170,6 +179,7 @@
         const descEl = document.getElementById("modal-description");
         const facultyEl = document.getElementById("modal-faculty");
         const labEl = document.getElementById("modal-lab");
+        const websiteEl = document.getElementById("modal-lab-website");
         const classEl = document.getElementById("modal-class");
         const deadlineEl = document.getElementById("modal-deadline");
         const stipendEl = document.getElementById("modal-stipend");
@@ -179,8 +189,10 @@
           descEl.textContent = row.dataset.description;
           facultyEl.textContent = row.dataset.faculty;
           labEl.textContent = row.dataset.labName;
+          websiteEl.href = row.dataset.labWebsite;
+          websiteEl.textContent = row.dataset.labWebsite || "Not available";
           classEl.textContent = row.dataset["class"];
-          deadlineEl.textContent = row.dataset.deadline;
+          deadlineEl.textContent = row.dataset.deadlineDisplay;
           stipendEl.textContent = "$" + row.dataset.stipend;
           if (applyEl) {
             applyEl.href = "/fellowships/apply/" + row.dataset.fellowshipId;
@@ -193,7 +205,10 @@
           document.body.classList.remove("modal-open");
         }
         document.querySelectorAll(".fellowship-row").forEach(function (row) {
-          row.addEventListener("click", function () {
+          row.addEventListener("click", function (event) {
+            if (event.target.closest("a") || event.target.closest("button")) {
+              return;
+            }
             openModalFromRow(row);
           });
         });

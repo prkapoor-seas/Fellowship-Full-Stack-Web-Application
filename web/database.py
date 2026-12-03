@@ -163,7 +163,7 @@ def get_fellowship_information(q = None):
         query = '''SELECT f.fellowship_id, f.name, l.lab_name, 
         (u.first_name || ' ' || u.last_name) AS faculty_name, 
         f.class_years, f.description, f.deadline, f.stipend,
-        COUNT(a.application_id) AS application_count
+        COUNT(a.application_id) AS application_count, l.website
          FROM fellowships f 
         JOIN Labs l 
             ON f.lab_num=l.lab_num
@@ -185,25 +185,23 @@ def get_fellowship_information(q = None):
             '''
 
             w = f"%{q.lower()}%"
-            query += '''
-                  GROUP BY
-                      f.fellowship_id,
-                      f.name,
-                      l.lab_name,
-                      faculty_name,
-                      f.class_years,
-                      f.description,
-                      f.deadline,
-                      f.stipend
-                  '''
-
             params = [w, w, w, w, w]
-            cur.execute(query, params)
-        else:
-            cur.execute(query)
+        query += '''
+              GROUP BY
+                  f.fellowship_id,
+                  f.name,
+                  l.lab_name,
+                  faculty_name,
+                  f.class_years,
+                  f.description,
+                  f.deadline,
+                  f.stipend,
+                  l.website
+              '''
+        cur.execute(query, params)
         result = cur.fetchall()
         for r in result:
-            f = Fellowship(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
+            f = Fellowship(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9])
             fellowship.append(f)
     return fellowship
 
@@ -295,7 +293,7 @@ def get_fellowships_by_faculty(faculty_net_id):
     query = '''
         SELECT f.fellowship_id, f.name, l.lab_name,
                (u.first_name || ' ' || u.last_name) AS faculty_name,
-               f.class_years, f.description, f.deadline, f.stipend
+               f.class_years, f.description, f.deadline, f.stipend, l.website
         FROM fellowships f
         JOIN labs l ON f.lab_num = l.lab_num
         JOIN faculty fac ON l.faculty_net_id = fac.net_id
@@ -319,7 +317,8 @@ def get_fellowships_by_faculty(faculty_net_id):
                 r[5],
                 r[6],
                 r[7],
-                0
+                0,
+                r[8]
             )
             fellowships.append(fellowship)
 
@@ -393,7 +392,7 @@ def get_fellowship_by_id(fellowship_id):
         query = '''
             SELECT f.fellowship_id, f.name, l.lab_name, 
                    (u.first_name || ' ' || u.last_name) AS faculty_name, 
-                   f.class_years, f.description, f.deadline, f.stipend
+                   f.class_years, f.description, f.deadline, f.stipend, l.website
             FROM fellowships f
             JOIN Labs l ON f.lab_num = l.lab_num
             JOIN Users u ON l.faculty_net_id = u.net_id
@@ -404,7 +403,7 @@ def get_fellowship_by_id(fellowship_id):
         r = cur.fetchone()
 
         if r:
-            return Fellowship(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7],0)
+            return Fellowship(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], 0, r[8])
         else:
             return None
 
@@ -702,7 +701,7 @@ def get_saved_fellowships(student_net_id):
         query = '''SELECT fellowships.fellowship_id, fellowships.name, Labs.lab_name,
                 (Users.first_name || ' ' || Users.last_name) AS faculty_name,
                 fellowships.class_years, fellowships.description, fellowships.deadline, fellowships.stipend,
-                COUNT(Applications.application_id) AS application_count
+                COUNT(Applications.application_id) AS application_count, Labs.website
             FROM saved_fellowships
             JOIN fellowships ON saved_fellowships.fellowship_id = fellowships.fellowship_id
             JOIN Labs ON fellowships.lab_num = Labs.lab_num
@@ -717,13 +716,14 @@ def get_saved_fellowships(student_net_id):
                 fellowships.class_years,
                 fellowships.description,
                 fellowships.deadline,
-                fellowships.stipend
+                fellowships.stipend,
+                Labs.website
             ORDER BY saved_fellowships.saved_at DESC
         '''
         cur.execute(query, (student_net_id,))
         results = cur.fetchall()
         for r in results:
-            f = Fellowship(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8])
+            f = Fellowship(r[0], r[1], r[2], r[3], r[4], r[5], r[6], r[7], r[8], r[9])
             fellowships.append(f)
     return fellowships
 

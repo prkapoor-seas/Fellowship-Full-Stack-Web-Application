@@ -11,6 +11,8 @@ Classes:
     - Labs: Represents a research lab and its metadata.
     - Fellowship: Represents a fellowship opportunity offered by a lab.
 """
+from datetime import datetime
+
 from flask_login import UserMixin
 
 
@@ -28,6 +30,17 @@ def format_class_years(class_years):
         return ""
     values = (value.strip() for value in str(class_years).split(","))
     return ",".join(CLASS_YEAR_LABELS.get(value, value) for value in values if value)
+
+
+def format_deadline(deadline):
+    """Format an ISO database date for display while tolerating legacy values."""
+    if not deadline:
+        return ""
+    try:
+        parsed = datetime.strptime(str(deadline)[:10], "%Y-%m-%d")
+        return f"{parsed.strftime('%b')} {parsed.day}, {parsed.year}"
+    except ValueError:
+        return str(deadline)
 
 
 # add class application
@@ -234,7 +247,7 @@ class Fellowship:
            deadline (str): Application deadline
            stipend (str): Amount or description of stipend provided.
     """
-    def __init__(self, fellowship_id, fellowship_name, lab_name, faculty_name, class_years, description, deadline, stipend, application_count):
+    def __init__(self, fellowship_id, fellowship_name, lab_name, faculty_name, class_years, description, deadline, stipend, application_count, lab_website=""):
         """
         Initialize a Fellowship object.
 
@@ -257,6 +270,7 @@ class Fellowship:
         self.deadline = deadline
         self.stipend = stipend
         self.application_count = application_count
+        self.lab_website = lab_website
 
 
     def get_fellowship_id(self):
@@ -287,6 +301,14 @@ class Fellowship:
         """Return the application deadline."""
         return self.deadline
 
+    def get_formatted_deadline(self):
+        """Return the application deadline in a human-readable format."""
+        return format_deadline(self.deadline)
+
+    def get_lab_website(self):
+        """Return the website for the lab offering the fellowship."""
+        return self.lab_website
+
     def get_stipend(self):
         """Return the fellowship stipend details."""
         return self.stipend
@@ -297,11 +319,11 @@ class Fellowship:
 
     def to_tuple(self):
         """Return a tuple representation of the fellowship."""
-        return (self.fellowship_id, self.fellowship_name, self.lab_name, self.faculty_name, self.class_years, self.description, self.deadline, self.stipend, self.application_count)
+        return (self.fellowship_id, self.fellowship_name, self.lab_name, self.faculty_name, self.class_years, self.description, self.deadline, self.stipend, self.application_count, self.lab_website)
 
     def to_dict(self):
         """Return a dictionary representation of the fellowship."""
-        return {'fellowship_id': self.fellowship_id, 'fellowship_name': self.fellowship_name, 'lab_name': self.lab_name, 'faculty_name': self.faculty_name, 'class_years': self.class_years, 'description': self.description, 'deadline': self.deadline, 'stipend': self.stipend, 'application_count': self.application_count}
+        return {'fellowship_id': self.fellowship_id, 'fellowship_name': self.fellowship_name, 'lab_name': self.lab_name, 'faculty_name': self.faculty_name, 'class_years': self.class_years, 'description': self.description, 'deadline': self.deadline, 'stipend': self.stipend, 'application_count': self.application_count, 'lab_website': self.lab_website}
 
 class Application:
     """
@@ -349,6 +371,7 @@ class Application:
     def get_class_years(self): return format_class_years(self.class_years)
     def get_description(self): return self.description
     def get_deadline(self): return self.deadline
+    def get_formatted_deadline(self): return format_deadline(self.deadline)
     def get_stipend(self): return self.stipend
     def get_status(self): return self.status
     def get_applied_at(self): return self.applied_at
