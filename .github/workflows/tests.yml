@@ -16,6 +16,7 @@ jobs:
 
     env:
       APP_SECRET_KEY: github-actions-test-key
+      GEMINI_API_KEY: github-actions-test-key
 
     steps:
       - name: Check out repository
