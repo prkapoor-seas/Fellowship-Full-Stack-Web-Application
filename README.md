@@ -4,7 +4,7 @@ A web application for discovering Yale research labs and fellowships, applying
 to them, and matching students to fellowships through a two-sided ranking
 process.
 
-![LabsAtYale home page with the fully loaded hero image](readme/HomePageDesktop.png)
+![LabsAtYale home page with the fully loaded hero image](readme/HomePageLoaded.png)
 
 ## Key features
 
@@ -170,7 +170,7 @@ upload a résumé, and change their password. Students can also subscribe to new
 opportunities and get an email whenever a fellowship is posted. The student
 profile displays the current résumé beneath the replacement and upload controls.
 
-![Student profile with résumé upload controls and résumé preview](readme/StudentProfile.png)
+![Student profile with résumé upload controls and résumé preview](readme/StudentProfileWithResume.png)
 
 ## A/B testing (analytics service)
 
