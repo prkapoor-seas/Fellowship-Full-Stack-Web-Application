@@ -4,7 +4,7 @@ A web application for discovering Yale research labs and fellowships, applying
 to them, and matching students to fellowships through a two-sided ranking
 process.
 
-![LabsAtYale home page](readme/HomePage.jpg)
+![LabsAtYale home page](readme/HomePageDesktop.png)
 
 ## Key features
 
@@ -108,21 +108,21 @@ You can browse fellowships, labs, and faculty without an account. To apply or
 post fellowships, sign up as a student ("I'm a student") or as a lab member
 ("I'm a lab member"), or log in from the **Login** tab.
 
-![Current login page](readme/Login.jpg)
+![Current login page](readme/LoginDesktop.png)
 
 ### Discover opportunities
 
 The **Fellowships** directory supports search, sortable deadlines and stipends,
 formatted class-year eligibility, and links to each lab website.
 
-![Current fellowships directory](readme/Fellowships.jpg)
+![Current fellowships directory](readme/FellowshipsDesktop.png)
 
 Visitors can also browse the lab and faculty directories before creating an
 account.
 
-![Current labs directory](readme/Labs.jpg)
+![Current labs directory](readme/LabsDesktop.png)
 
-![Current faculty directory](readme/Faculty.jpg)
+![Current faculty directory](readme/FacultyDesktop.png)
 
 ### Students
 
@@ -130,22 +130,24 @@ Logged in as a `student`, you can view and apply for fellowships, and save
 fellowships to apply for later. An application takes a résumé and a personal
 statement.
 
-![Apply for a fellowship](readme/StudentFellowshipApply.png)
+![Saved fellowships](readme/StudentSavedFellowships.png)
 
-![Application form](readme/StudentFellowshipApplication.png)
+![Current fellowship application form](readme/StudentApplicationForm.png)
 
 Submitted applications appear in the **Applications** tab, where you can withdraw
-from a fellowship or rank your choices for the matching process.
+from a fellowship or rank your choices for the matching process. Applications
+and the drag-and-drop ranking interface are presented together on this page.
 
-![Submitted applications](readme/SubmittedApplicationsStudent.png)
-
-![Rank fellowship choices](readme/RankFellowships.png)
+![Submitted applications and fellowship rankings](readme/StudentApplications.png)
 
 ### Faculty and the matching process
 
-Faculty post fellowships from the **Add a Fellowship** tab.
+Faculty post fellowships from the **Add a Fellowship** tab. The **Generate with
+AI** action uses the fellowship title and the faculty member's lab website to
+draft a detailed, lab-specific position description that can be reviewed and
+edited before submission.
 
-![Add a fellowship](readme/AddFellowship.png)
+![AI-generated fellowship position description](readme/FellowshipAIGenerator.png)
 
 Once students have applied, faculty review them from the **Applicants** tab.
 **View Resume** expands a centered, scrollable PDF viewer directly beneath the
@@ -154,7 +156,7 @@ fellowship's description and displays a structured faculty report on the same
 page. The report is evidence-based decision support; it does not make a hiring
 decision or rank applicants.
 
-![View applicants](readme/ResumeApplicants.png)
+![Fellowship-specific faculty AI Insights](readme/FacultyAIInsights.png)
 
 After students rank their fellowships, faculty rank their applicants and run
 **Match Now** to match students to fellowships.
@@ -167,7 +169,7 @@ Students and faculty each have a profile page to update their information,
 upload a résumé, and change their password. Students can also subscribe to new
 opportunities and get an email whenever a fellowship is posted.
 
-![Profile page](readme/ProfilePage.png)
+![Current student profile and résumé](readme/StudentProfile.png)
 
 ## A/B testing (analytics service)
 
