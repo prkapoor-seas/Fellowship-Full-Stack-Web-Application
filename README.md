@@ -4,6 +4,20 @@ A web application for discovering Yale research labs and fellowships, applying
 to them, and matching students to fellowships through a two-sided ranking
 process.
 
+![LabsAtYale home page](readme/HomePage.jpg)
+
+## Key features
+
+- Searchable directories for fellowships, labs, and faculty.
+- Student applications, saved fellowships, résumé uploads, and preference
+  ranking.
+- Faculty fellowship creation, applicant review, and preference ranking.
+- In-page PDF résumé viewing from the applicant table.
+- Fellowship-specific AI Insights that summarize relevant experience,
+  strongest matches, skills, research alignment, gaps, and suggested interview
+  questions for faculty review.
+- Two-sided student/faculty matching and a separate A/B analytics service.
+
 ## Team
 
 | Name | NetID |
@@ -58,8 +72,14 @@ cp .env.example .env
 python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRET_KEY
 ```
 
-`.env` keys: `APP_SECRET_KEY` (required), `SMTP_EMAIL` and `SMTP_PASSWORD`
-(optional — outbound notification / password-reset email).
+`.env` keys:
+
+| Key | Required | Purpose |
+| --- | --- | --- |
+| `APP_SECRET_KEY` | Yes | Signs Flask sessions and security tokens |
+| `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
+| `SMTP_EMAIL` | No | Sends opportunity notifications and password-reset email |
+| `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
 ### With Docker (both services)
 
@@ -88,7 +108,21 @@ You can browse fellowships, labs, and faculty without an account. To apply or
 post fellowships, sign up as a student ("I'm a student") or as a lab member
 ("I'm a lab member"), or log in from the **Login** tab.
 
-![Login Page](readme/LoginPage.png)
+![Current login page](readme/Login.jpg)
+
+### Discover opportunities
+
+The **Fellowships** directory supports search, sortable deadlines and stipends,
+formatted class-year eligibility, and links to each lab website.
+
+![Current fellowships directory](readme/Fellowships.jpg)
+
+Visitors can also browse the lab and faculty directories before creating an
+account.
+
+![Current labs directory](readme/Labs.jpg)
+
+![Current faculty directory](readme/Faculty.jpg)
 
 ### Students
 
@@ -113,7 +147,12 @@ Faculty post fellowships from the **Add a Fellowship** tab.
 
 ![Add a fellowship](readme/AddFellowship.png)
 
-Once students have applied, faculty review résumés from the **Applicants** tab.
+Once students have applied, faculty review them from the **Applicants** tab.
+**View Resume** expands a centered, scrollable PDF viewer directly beneath the
+applicant. **AI Insights** analyzes the résumé against that specific
+fellowship's description and displays a structured faculty report on the same
+page. The report is evidence-based decision support; it does not make a hiring
+decision or rank applicants.
 
 ![View applicants](readme/ResumeApplicants.png)
 
@@ -157,3 +196,9 @@ pytest
 
 `pytest.ini` puts `web/` and the repo root on the path so both services' modules
 import cleanly.
+
+The test suite can also be run against the same environment used by Docker:
+
+```
+APP_SECRET_KEY=test-key GEMINI_API_KEY=test-key pytest -q
+```
