@@ -363,19 +363,19 @@ def generate_student_profile(parsed_content, fellowship):
 
             - executive_summary: 2-3 sentences about the candidate's
               relevance to this specific fellowship
-            - strongest_matches: an array of objects, each containing
-              "qualification" and "evidence"
-            - relevant_skills: an array of technical, research, and
-              transferable skills connected to the position description
+            - strongest_matches: relevant qualifications with direct resume
+              evidence for each one
+            - relevant_skills: technical, research, and transferable skills
+              connected to the position description
             - research_alignment: stated interests or experiences that align
               with the lab's work; say when alignment is not demonstrated
-            - gaps_or_unknowns: an array of position requirements that are
-              missing or cannot be verified from the resume
-            - suggested_interview_questions: an array of 3-5 questions faculty
-              can use to verify fit, clarify gaps, or explore experience
-            - fit_summary: an object containing "rating" (one of "Strong
-              evidence", "Moderate evidence", "Limited evidence", or
-              "Insufficient information") and "explanation"
+            - gaps_or_unknowns: position requirements that are missing or
+              cannot be verified from the resume
+            - suggested_interview_questions: 3-5 questions faculty can use to
+              verify fit, clarify gaps, or explore promising experience
+            - fit_summary: one of "Strong evidence", "Moderate evidence",
+              "Limited evidence", or "Insufficient information", followed by
+              a brief explanation
 
             Connect every conclusion to information explicitly present in the
             resume or fellowship description. Distinguish missing evidence
@@ -385,8 +385,7 @@ def generate_student_profile(parsed_content, fellowship):
             decision, rank candidates, or invent qualifications, skills,
             achievements, experience, or research interests.
 
-            Return valid JSON using exactly the field names and structures
-            above. The application will render them as a faculty-facing report.
+            Return valid JSON using the field names above.
             """,
             response_mime_type="application/json",
             temperature=0.1
