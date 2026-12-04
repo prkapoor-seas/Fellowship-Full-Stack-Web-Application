@@ -1,6 +1,8 @@
 beautifulsoup4==4.15.0
 requests==2.34.2
 google-genai
+PyMuPDF
+python-docx
 blinker==1.9.0
 click==8.3.0
 coverage==7.12.0

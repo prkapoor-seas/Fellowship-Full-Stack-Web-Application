@@ -92,7 +92,7 @@
                 <th>Class Year</th>
                 <th>Status</th>
                 <th>Applied At</th>
-                <th>Questions / Statement</th>
+                <th>AI Insights</th>
                 <th>Resume</th>
               </tr>
             </thead>
@@ -109,15 +109,54 @@
                 <td>{{ a.get_class_year() }}</td>
                 <td>{{ a.get_status() }}</td>
                 <td>{{ a.get_applied_at() }}</td>
-                <td>{{ a.get_questions() }}</td>
-                <td>
-                  <a
-                    href="{{ url_for('view_resume_student', student_net_id=a.get_student_net_id()) }}"
-                    class="btn btn-primary"
-                    target="_blank"
+                <td class="resume-action-cell">
+                  <button
+                    type="button"
+                    class="btn btn-primary resume-toggle ai-insights-toggle"
+                    data-insights-url="{{ url_for('parse_resume', student_net_id=a.get_student_net_id(), fellowship_id=item.fellowship.get_fellowship_id()) }}"
+                    data-insights-target="insights-{{ item.fellowship.get_fellowship_id() }}-{{ loop.index }}"
+                    aria-expanded="false"
+                  >
+                    AI Insights
+                  </button>
+                </td>
+                <td class="resume-action-cell">
+                  <button
+                    type="button"
+                    class="btn btn-primary resume-toggle"
+                    data-resume-target="resume-{{ item.fellowship.get_fellowship_id() }}-{{ loop.index }}"
+                    aria-expanded="false"
                   >
                     View Resume
-                  </a>
+                  </button>
+                </td>
+              </tr>
+              <tr
+                id="insights-{{ item.fellowship.get_fellowship_id() }}-{{ loop.index }}"
+                class="insights-row"
+                hidden
+              >
+                <td colspan="9">
+                  <div class="ai-insights-inline" role="status" aria-live="polite">
+                    <h3>AI Insights</h3>
+                    <div class="ai-insights-content">
+                      <p>Loading insights...</p>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+              <tr
+                id="resume-{{ item.fellowship.get_fellowship_id() }}-{{ loop.index }}"
+                class="resume-row"
+                hidden
+              >
+                <td colspan="9">
+                  <div class="resume-viewer">
+                    <iframe
+                      data-src="{{ url_for('view_resume_student', student_net_id=a.get_student_net_id()) }}"
+                      title="Resume for {{ a.get_student_first_name() }} {{ a.get_student_last_name() }}"
+                    ></iframe>
+                  </div>
                 </td>
               </tr>
               {% endfor %}
@@ -128,5 +167,119 @@
       </section>
       {% endfor %} {% endif %}
     </main>
+    <script>
+      function appendInsightValue(container, value) {
+        if (Array.isArray(value)) {
+          const list = document.createElement("ul");
+          value.forEach((item) => {
+            const listItem = document.createElement("li");
+            appendInsightValue(listItem, item);
+            list.appendChild(listItem);
+          });
+          container.appendChild(list);
+          return;
+        }
+
+        if (value && typeof value === "object") {
+          const detailList = document.createElement("dl");
+          Object.entries(value).forEach(([key, detail]) => {
+            const term = document.createElement("dt");
+            term.textContent = key.replaceAll("_", " ");
+            const description = document.createElement("dd");
+            appendInsightValue(description, detail);
+            detailList.append(term, description);
+          });
+          container.appendChild(detailList);
+          return;
+        }
+
+        const text = document.createElement("span");
+        text.textContent = value || "Not provided";
+        container.appendChild(text);
+      }
+
+      function renderInsights(container, profile) {
+        const sections = [
+          ["executive_summary", "Candidate Summary"],
+          ["strongest_matches", "Strongest Matches"],
+          ["relevant_skills", "Relevant Skills"],
+          ["research_alignment", "Research Alignment"],
+          ["gaps_or_unknowns", "Gaps or Unknowns"],
+          ["suggested_interview_questions", "Suggested Interview Questions"],
+          ["fit_summary", "Fit Summary"]
+        ];
+
+        container.replaceChildren();
+        sections.forEach(([key, label]) => {
+          const section = document.createElement("section");
+          section.className = `ai-insight-section ai-insight-${key}`;
+          const heading = document.createElement("h4");
+          heading.textContent = label;
+          section.appendChild(heading);
+          appendInsightValue(section, profile[key]);
+          container.appendChild(section);
+        });
+      }
+
+      document.querySelectorAll(".ai-insights-toggle").forEach((button) => {
+        button.addEventListener("click", async () => {
+          const row = document.getElementById(button.dataset.insightsTarget);
+          const output = row.querySelector(".ai-insights-content");
+
+          if (button.dataset.loaded === "true") {
+            row.hidden = !row.hidden;
+            const opening = !row.hidden;
+            button.setAttribute("aria-expanded", String(opening));
+            button.textContent = opening ? "Hide AI Insights" : "AI Insights";
+            return;
+          }
+
+          row.hidden = false;
+          button.disabled = true;
+          button.textContent = "Generating...";
+          button.setAttribute("aria-expanded", "true");
+          output.textContent = "Generating fellowship-specific insights...";
+
+          try {
+            const response = await fetch(button.dataset.insightsUrl, {
+              method: "POST",
+              headers: { "Accept": "application/json" }
+            });
+            const data = await response.json();
+
+            if (!response.ok) {
+              throw new Error(data.error || "Unable to generate AI insights.");
+            }
+
+            renderInsights(output, data.profile);
+            button.dataset.loaded = "true";
+            button.textContent = "Hide AI Insights";
+          } catch (error) {
+            output.textContent = error.message;
+            button.textContent = "Try AI Insights Again";
+          } finally {
+            button.disabled = false;
+          }
+        });
+      });
+
+      document.querySelectorAll(".resume-toggle").forEach((button) => {
+        if (button.classList.contains("ai-insights-toggle")) return;
+
+        button.addEventListener("click", () => {
+          const row = document.getElementById(button.dataset.resumeTarget);
+          const opening = row.hidden;
+          const frame = row.querySelector("iframe");
+
+          row.hidden = !opening;
+          button.setAttribute("aria-expanded", String(opening));
+          button.textContent = opening ? "Hide Resume" : "View Resume";
+
+          if (opening && !frame.src) {
+            frame.src = frame.dataset.src;
+          }
+        });
+      });
+    </script>
   </body>
 </html>
