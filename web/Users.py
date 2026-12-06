@@ -43,6 +43,18 @@ def format_deadline(deadline):
         return str(deadline)
 
 
+def format_timestamp(timestamp):
+    """Format a database timestamp as a compact, readable local date and time."""
+    if not timestamp:
+        return ""
+    try:
+        parsed = datetime.fromisoformat(str(timestamp))
+        hour = parsed.strftime("%I").lstrip("0") or "0"
+        return f"{parsed.strftime('%b')} {parsed.day}, {parsed.year} · {hour}:{parsed.strftime('%M %p')}"
+    except ValueError:
+        return str(timestamp)
+
+
 # add class application
 #fellowship info with apply?
 
@@ -375,6 +387,7 @@ class Application:
     def get_stipend(self): return self.stipend
     def get_status(self): return self.status
     def get_applied_at(self): return self.applied_at
+    def get_formatted_applied_at(self): return format_timestamp(self.applied_at)
     def get_questions(self): return self.questions
 
 class Applicant:
@@ -404,4 +417,5 @@ class Applicant:
     def get_class_year(self): return self.class_year
     def get_status(self): return self.status
     def get_applied_at(self): return self.applied_at
+    def get_formatted_applied_at(self): return format_timestamp(self.applied_at)
     def get_questions(self): return self.questions

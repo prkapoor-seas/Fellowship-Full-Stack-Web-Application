@@ -1,126 +1,128 @@
 <!DOCTYPE html>
 <html lang="en">
-<head>
-    <meta charset="UTF-8">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>Apply for {{ fellowship.get_fellowship_name() }}</title>
-    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}">
-    <style>
-        body { font-family: Arial, sans-serif;  }
-        label { display: block; margin-top: 10px; font-weight: bold; }
-        textarea { width: 100%; padding: 8px; margin-top: 5px; }
-        button { margin-top: 15px; padding: 10px 20px; font-size: 16px; }
-    </style>
-</head>
-<body>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
     <header class="topbar">
       <div class="inner_topbar">
         <div class="logo">
-          <a class="logotext" href="{{ url_for('index') }}"> LabsAtYale </a>
+          <a class="logotext" href="{{ url_for('index') }}">LabsAtYale</a>
         </div>
         <nav class="navigationBar">
-          <a href="{{ url_for('fellowships') }}" class="{% if request.path == '/fellowships' %}active{% endif %}">Fellowships</a>
-          <a href="{{ url_for('labs') }}" class="{% if request.path == '/labs' %}active{% endif %}">Labs</a>
-          <a href="{{ url_for('faculty') }}" class="{% if request.path == '/faculty' %}active{% endif %}">Faculty</a>
-
-          {% if current_user.role == 'faculty' %}
-            <a href="{{ url_for('add_fellowship') }}">Add a Fellowship</a>
-          {% endif %}
-              {% if current_user.role == 'student' %}
-            <a href="{{ url_for('applications') }}" class="{% if request.path == '/applications' %}active{% endif %}">Applications</a>
-          {% endif %}
-
-          {% if current_user.is_authenticated %}
-
-            <a href="{{ url_for('profile') }}" class="{% if request.path == '/profile' %}active{% endif %}">Profile</a>
-            <a href="{{ url_for('logout') }}">Logout</a>
-          {% else %}
-            <a href="{{ url_for('login') }}">Login</a>
-          {% endif %}
+          <a href="{{ url_for('fellowships') }}">Fellowships</a>
+          <a href="{{ url_for('labs') }}">Labs</a>
+          <a href="{{ url_for('faculty') }}">Faculty</a>
+          <a href="{{ url_for('applications') }}">Applications</a>
+          <a href="{{ url_for('saved_fellowships') }}">Saved Fellowships</a>
+          <a href="{{ url_for('profile') }}">Profile</a>
+          <a href="{{ url_for('logout') }}">Logout</a>
         </nav>
       </div>
     </header>
     {% include "_flashes.html" %}
 
-    <h2>Apply for {{ fellowship.get_fellowship_name() }}</h2>
-    <p><strong>Lab:</strong> {{ fellowship.get_lab_name() }} | <strong>Faculty:</strong> {{ fellowship.get_faculty_name() }}</p>
-    <p><strong>Lab Website:</strong> <a href="{{ fellowship.get_lab_website() }}" target="_blank" rel="noopener noreferrer">Visit Website</a></p>
-    <p><strong>Class Years:</strong> {{ fellowship.get_class_years().replace(",", ", ") }}</p>
-    <p><strong>Deadline:</strong> {{ fellowship.get_formatted_deadline() }}</p>
+    <main class="page-shell application-page">
+      <a class="back-link" href="{{ url_for('fellowships') }}">← Back to fellowships</a>
 
-    <section class="application-description">
-      <h3>Job Description</h3>
-      <p>{{ fellowship.get_description() }}</p>
-    </section>
+      <div class="application-header">
+        <div>
+          <p class="eyebrow">Fellowship application</p>
+          <h1>{{ fellowship.get_fellowship_name() }}</h1>
+          <p class="application-subtitle">
+            {{ fellowship.get_lab_name() }} · {{ fellowship.get_faculty_name() }}
+          </p>
+        </div>
+        <span class="deadline-chip">Due {{ fellowship.get_formatted_deadline() }}</span>
+      </div>
 
-    <form id="resume-form" enctype="multipart/form-data" method="POST" action="{{ url_for('upload_resume_application', fellowship_id=fellowship.get_fellowship_id()) }}" style="margin-top: 20px;">
-        {% if resume_info %}
+      <section class="application-summary-grid" aria-label="Fellowship details">
+        <div><span>Eligible class years</span><strong>{{ fellowship.get_class_years().replace(",", ", ") }}</strong></div>
+        <div><span>Stipend</span><strong>${{ fellowship.get_stipend() }}</strong></div>
+        <div>
+          <span>Lab website</span>
+          <strong><a href="{{ fellowship.get_lab_website() }}" target="_blank" rel="noopener noreferrer">Visit website ↗</a></strong>
+        </div>
+      </section>
 
-            <div class="form-row">
-                <label>Resume:</label>
-                <div style="display: flex; gap: 15px; align-items: center; width: 60%;">
-                  <span>{{ resume_info.filename }}</span>
-                  <a href="{{ url_for('download_resume') }}" class="btn-primary" style="display: inline-block; padding: 8px 14px; background-color: #1976d2; color: white; text-decoration: none; border-radius: 10px; font-size: 14px;">
-                    Download
-                  </a>
-                </div>
-              </div>
+      <section class="section-card application-description">
+        <h2>Position description</h2>
+        <p>{{ fellowship.get_description() }}</p>
+      </section>
 
-            <div class="form-row" style="margin-top: 15px;">
-                <label>Replace Resume:</label>
-                <div style="display: flex; gap: 10px; align-items: center; width: 60%;">
-                  <input
-                    type="file"
-                    id="resume-input"
-                    name="resume"
-                    accept=".pdf"
-                    required
-                    style="width: 300px;"
-                  />
-                  <button type="submit" class="btn-primary" style="padding: 8px 14px; background-color: #546e7a; color: white; border: none; border-radius: 10px; cursor: pointer; font-weight: 500; font-size: 14px;">
-                    Upload
-                  </button>
-                </div>
-              </div>
-
-            <div style="margin-top: 20px;">
-            <iframe
-                src="{{ url_for('view_resume') }}"
-                width="100%"
-                height="600px"
-                style="border: 1px solid #ccc; border-radius: 8px;">
-            </iframe>
-            </div>
-
-        {% else %}
-
-        <div class="form-row">
-            <label>Resume:</label>
-            <div style="display: flex; gap: 10px; align-items: center; width: 60%;">
-              <input
-                type="file"
-                id="resume-input"
-                name="resume"
-                accept=".pdf"
-                required
-                style="width: 300px;"
-              />
-              <button type="submit" class="btn-primary" style="padding: 8px 14px; background-color: #1976d2; color: white; border: none; border-radius: 10px; cursor: pointer; font-weight: 500; font-size: 14px;">
-                Upload
-              </button>
-            </div>
+      <section class="section-card application-step">
+        <div class="step-heading">
+          <span class="step-number">1</span>
+          <div>
+            <h2>Résumé</h2>
+            <p>Confirm the résumé attached to this application.</p>
           </div>
-        {% endif %}
-      </form>
+        </div>
 
-    <form method="POST">
-        <label for="questions">Personal Statement (optional):</label>
-        <textarea id="questions" name="questions" rows="5"></textarea>
+        <form
+          id="resume-form"
+          class="resume-upload-form"
+          enctype="multipart/form-data"
+          method="POST"
+          action="{{ url_for('upload_resume_application', fellowship_id=fellowship.get_fellowship_id()) }}"
+        >
+          {% if resume_info %}
+          <div class="resume-file-row">
+            <div>
+              <span class="field-label">Current résumé</span>
+              <strong>{{ resume_info.filename }}</strong>
+            </div>
+            <a href="{{ url_for('download_resume') }}" class="btn btn--ghost">Download</a>
+          </div>
+          <div class="upload-row">
+            <label for="resume-input">Replace résumé</label>
+            <input type="file" id="resume-input" name="resume" accept=".pdf" required />
+            <button type="submit" class="btn btn--secondary">Upload replacement</button>
+          </div>
+          <div class="application-resume-viewer">
+            <iframe src="{{ url_for('view_resume') }}" title="Current résumé preview"></iframe>
+          </div>
+          {% else %}
+          <div class="upload-row upload-row--required">
+            <label for="resume-input">Upload a PDF résumé</label>
+            <input type="file" id="resume-input" name="resume" accept=".pdf" required />
+            <button type="submit" class="btn btn--primary">Upload résumé</button>
+          </div>
+          <p class="form-hint">A résumé is required before you can submit this application.</p>
+          {% endif %}
+        </form>
+      </section>
 
-        {% if resume_info %}
-        <button type="submit">Submit Application</button>
-        {% else %}
-        <p> Upload a Resume to Submit Application </p>
-        {% endif %}
-    </form>
-</body>
+      <section class="section-card application-step">
+        <div class="step-heading">
+          <span class="step-number">2</span>
+          <div>
+            <h2>Personal statement</h2>
+            <p>Optionally share your interest and relevant experience.</p>
+          </div>
+        </div>
+        <form method="POST" class="application-submit-form">
+          <label for="questions">Personal statement <span>(optional)</span></label>
+          <textarea
+            id="questions"
+            name="questions"
+            rows="7"
+            placeholder="Why are you interested in this fellowship? What experience would you bring?"
+          ></textarea>
+
+          <div class="application-actions">
+            <a class="btn btn--ghost" href="{{ url_for('fellowships') }}">Cancel</a>
+            {% if resume_info %}
+            <button type="submit" class="btn btn--primary">Submit application</button>
+            {% else %}
+            <button type="button" class="btn btn--primary" disabled>Upload résumé to continue</button>
+            {% endif %}
+          </div>
+        </form>
+      </section>
+    </main>
+  </body>
 </html>

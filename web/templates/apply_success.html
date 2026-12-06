@@ -55,19 +55,26 @@
 
     {% include "_flashes.html" %}
 
-    <div class="applied-success">
-      <h2>Application Submitted!</h2>
+    <main class="page-shell">
+    <section class="application-state-card">
+      <span class="application-state-icon" aria-hidden="true">✓</span>
+      <p class="eyebrow">Application submitted</p>
+      <h1>You're all set</h1>
       <p>
-        Thank you for applying to
-        <strong>{{ fellowship.get_fellowship_name() }}</strong>.
+        Your application to
+        <strong>{{ fellowship.get_fellowship_name() }}</strong>
+        has been submitted successfully.
       </p>
-      <p>
-        Lab: {{ fellowship.get_lab_name() }} | Faculty: {{
-        fellowship.get_faculty_name() }}
-      </p>
-      <p>Deadline: {{ fellowship.get_formatted_deadline() }}</p>
-
-      <a href="{{ url_for('fellowships') }}">Back to Fellowship List</a>
-    </div>
+      <div class="application-state-meta">
+        <span>{{ fellowship.get_lab_name() }}</span>
+        <span>{{ fellowship.get_faculty_name() }}</span>
+        <span>Deadline {{ fellowship.get_formatted_deadline() }}</span>
+      </div>
+      <div class="application-state-actions">
+        <a class="btn btn--ghost" href="{{ url_for('fellowships') }}">Browse fellowships</a>
+        <a class="btn btn--primary" href="{{ url_for('applications') }}">View my applications</a>
+      </div>
+    </section>
+    </main>
   </body>
 </html>

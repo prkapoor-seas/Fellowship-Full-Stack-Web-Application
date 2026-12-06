@@ -84,8 +84,8 @@
           <th class="sortable" data-column="deadline">Deadline</th>
           <th class="sortable" data-column="stipend">Stipend</th>
           {% if current_user.role == 'student' %}
-            <th>Save</th>
-            <th>Application Link</th>
+            <th class="table-action-heading">Save</th>
+            <th class="table-action-heading">Application</th>
           {% endif %}
         </tr>
       </thead>
@@ -115,10 +115,10 @@
             Not available
             {% endif %}
           </td>
-          <td>{{ f.get_formatted_deadline() }}</td>
-          <td>${{ f.get_stipend() }}</td>
+          <td class="table-nowrap">{{ f.get_formatted_deadline() }}</td>
+          <td class="table-nowrap">${{ f.get_stipend() }}</td>
             {% if current_user.role == 'student' %}
-            <td>
+            <td class="table-action-cell">
               <button
                 class="save-btn"
                 data-fellowship-id="{{f.get_fellowship_id() }}"
@@ -126,13 +126,13 @@
                 {{ '★' if f.get_fellowship_id() in saved_fellowship_ids else '☆' }}
               </button>
             </td>
-            <td>
+            <td class="table-action-cell">
 
                 {% if f.get_fellowship_id() in applied_fellowship_ids %}
-                    Applied
+                    <span class="status-badge status-badge--success">Applied</span>
                 {%  else %}
                 <a href="{{ url_for('apply_fellowship', fellowship_id=f.get_fellowship_id()) }}"
-               class="btn btn-primary">
+               class="btn btn-primary table-action">
                 Apply
                 </a>
                 {%  endif %}

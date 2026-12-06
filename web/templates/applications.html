@@ -60,10 +60,13 @@
       </div>
     </header>
 
-    <main>
+    <main class="page-shell page-shell--wide">
     {% include "_flashes.html" %}
 
-      <h1>My Applications</h1>
+      <div class="page-header">
+        <h1>My Applications</h1>
+        <p>Track submitted applications and rank your preferred fellowships.</p>
+      </div>
 
       {% if applications_list|length == 0 %}
       <p class="no-results">You have not applied to any fellowships yet.</p>
@@ -80,8 +83,7 @@
             <th>Stipend</th>
             <th>Status</th>
             <th>Applied At</th>
-            <th>Questions</th>
-            <th>Withdraw</th>
+            <th class="table-action-heading">Action</th>
           </tr>
         </thead>
         <tbody>
@@ -91,16 +93,15 @@
             <td>{{ app.get_lab_name() }}</td>
             <td>{{ app.get_faculty_name() }}</td>
             <td>{{ app.get_class_years().replace(",", "<br />")|safe }}</td>
-            <td>{{ app.get_formatted_deadline() }}</td>
-            <td>${{ app.get_stipend() }}</td>
-            <td>{{ app.get_status() }}</td>
-            <td>{{ app.get_applied_at() }}</td>
-            <td>{{ app.get_questions() }}</td>
-            <td>
+            <td class="table-nowrap">{{ app.get_formatted_deadline() }}</td>
+            <td class="table-nowrap">${{ app.get_stipend() }}</td>
+            <td><span class="status-badge status-badge--success">{{ app.get_status()|title }}</span></td>
+            <td class="table-nowrap">{{ app.get_formatted_applied_at() }}</td>
+            <td class="table-action-cell">
               <form
                 method="POST"
                 action="{{ url_for('withdraw_application', fellowship_id=app.fellowship_id) }}"
-                style="display: inline"
+                class="inline-form"
               >
                 <button
                   type="submit"
@@ -117,16 +118,7 @@
       </table>
       </div>
 
-      <section
-        class="container"
-        style="
-          margin-top: 40px;
-          padding: 20px;
-          background: #f9f9f9;
-          border-radius: 5px;
-          border: 1px solid #ddd;
-        "
-      >
+      <section class="section-card ranking-card">
         <h2>Rank Your Fellowships</h2>
         <p>
           Drag and drop to rank your applied fellowships in order of preference.
@@ -137,25 +129,14 @@
         student_preferences else [] %}
 
         <form method="POST" id="rankForm" onsubmit="return beforeSubmit();">
-          <div
-            id="applicationsContainer"
-            style="border: 1px solid #ddd; padding: 15px; border-radius: 5px"
-          >
+          <div id="applicationsContainer" class="ranking-list">
             {% if student_preferences %} {% for fid, rank in student_preferences
             %} {% for app in applications_list %} {% if app.fellowship_id == fid
             %}
             <div
-              class="fellowship-item"
+              class="fellowship-item ranking-item"
               draggable="true"
               data-fellowship-id="{{ app.fellowship_id }}"
-              style="
-                padding: 12px;
-                margin-bottom: 10px;
-                background: #f5f5f5;
-                border: 1px solid #ccc;
-                border-radius: 4px;
-                cursor: move;
-              "
             >
               <strong>{{ app.get_fellowship_name() }}</strong> - {{
               app.get_lab_name() }} <br /><small
@@ -165,17 +146,9 @@
             {% endif %} {% endfor %} {% endfor %} {% endif %} {% for app in
             applications_list %} {% if app.fellowship_id not in ranked_ids %}
             <div
-              class="fellowship-item"
+              class="fellowship-item ranking-item"
               draggable="true"
               data-fellowship-id="{{ app.fellowship_id }}"
-              style="
-                padding: 12px;
-                margin-bottom: 10px;
-                background: #f5f5f5;
-                border: 1px solid #ccc;
-                border-radius: 4px;
-                cursor: move;
-              "
             >
               <strong>{{ app.get_fellowship_name() }}</strong> - {{
               app.get_lab_name() }} <br /><small
@@ -187,16 +160,7 @@
 
           <button
             type="submit"
-            class="btn btn-primary"
-            style="
-              margin-top: 15px;
-              background: #007bff;
-              color: white;
-              padding: 10px 20px;
-              border: none;
-              border-radius: 4px;
-              cursor: pointer;
-            "
+            class="btn btn-primary ranking-save"
           >
             Save Rankings
           </button>

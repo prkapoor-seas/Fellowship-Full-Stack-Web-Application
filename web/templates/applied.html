@@ -41,7 +41,21 @@
     </header>
     {% include "_flashes.html" %}
 
-    <h3> You have already applied for {{fellowship.get_fellowship_name()}} </h3>
+    <main class="page-shell">
+      <section class="application-state-card">
+        <span class="application-state-icon" aria-hidden="true">✓</span>
+        <p class="eyebrow">Application already submitted</p>
+        <h1>{{ fellowship.get_fellowship_name() }}</h1>
+        <p>
+          Your application is already on file. You can review its status or
+          update your fellowship rankings from My Applications.
+        </p>
+        <div class="application-state-actions">
+          <a class="btn btn--ghost" href="{{ url_for('fellowships') }}">Browse fellowships</a>
+          <a class="btn btn--primary" href="{{ url_for('applications') }}">View my applications</a>
+        </div>
+      </section>
+    </main>
 
 </body>
 </html>

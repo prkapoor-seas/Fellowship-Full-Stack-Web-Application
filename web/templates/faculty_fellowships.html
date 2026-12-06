@@ -61,35 +61,43 @@
       </div>
     </header>
 
-    <main style="max-width: 1200px; margin: 0 auto; padding: 20px">
+    <main class="page-shell page-shell--wide">
     {% include "_flashes.html" %} {% if fellowship_data|length == 0
       %}
-      <p>No fellowships found.</p>
+      <div class="page-header">
+        <p class="eyebrow">Faculty matching</p>
+        <h1>Rank Applicants</h1>
+        <p>Rank students separately for each fellowship before running matching.</p>
+      </div>
+      <section class="empty-state-card">
+        <span class="empty-state-icon" aria-hidden="true">＋</span>
+        <h2>No fellowships to rank</h2>
+        <p>Create a fellowship first. Applicant ranking becomes available after students apply.</p>
+        <a class="btn btn--primary" href="{{ url_for('add_fellowship') }}">Add a fellowship</a>
+      </section>
       {% else %} {% for item in fellowship_data %} {% set fellowship =
       item.fellowship %} {% set applicants = item.applicants %} {% set
       matched_students = item.matched_students %}
 
-      <section
-        style="
-          margin-bottom: 50px;
-          padding: 20px;
-          border-radius: 5px;
-          border: 1px solid #ddd;
-        "
-      >
-        <div
-          style="
-            display: flex;
-            justify-content: space-between;
-            align-items: center;
-            margin-bottom: 20px;
-          "
-        >
-          <h2 style="margin: 0">{{ fellowship.get_fellowship_name() }}</h2>
+      {% if loop.first %}
+      <div class="page-header">
+        <p class="eyebrow">Faculty matching</p>
+        <h1>Rank Applicants</h1>
+        <p>Rank students separately for each fellowship before running matching.</p>
+      </div>
+      {% endif %}
+
+      <section class="faculty-fellowship-card">
+        <div class="faculty-fellowship-header">
+          <div>
+            <p class="eyebrow">Fellowship {{ loop.index }}</p>
+            <h2>{{ fellowship.get_fellowship_name() }}</h2>
+            <p>{{ fellowship.get_lab_name() }}</p>
+          </div>
           <form
             method="POST"
             action="{{ url_for('delete_fellowship_route', fellowship_id=fellowship.get_fellowship_id()) }}"
-            style="display: inline"
+            class="inline-form"
           >
             <button
               type="submit"
@@ -100,19 +108,21 @@
             </button>
           </form>
         </div>
+        <div class="faculty-fellowship-summary">
+          <div><span>Applicants</span><strong>{{ applicants|length }}</strong></div>
+          <div><span>Deadline</span><strong>{{ fellowship.get_formatted_deadline() }}</strong></div>
+          <div><span>Eligible class years</span><strong>{{ fellowship.get_class_years().replace(",", ", ") }}</strong></div>
+        </div>
         {% if applicants|length == 0 %}
-        <p>No applications yet for this fellowship.</p>
+        <div class="empty-state-card empty-state-card--embedded">
+          <span class="empty-state-icon" aria-hidden="true">○</span>
+          <h3>No applicants to rank</h3>
+          <p>Ranking and matching will become available after students apply to this fellowship.</p>
+          <a class="btn btn--ghost" href="{{ url_for('faculty_all_applicants') }}">Open Applicants</a>
+        </div>
         {% else %}
 
-        <div
-          style="
-            margin-bottom: 40px;
-            padding: 20px;
-            background: #f9f9f9;
-            border-radius: 5px;
-            border: 1px solid #e0e0e0;
-          "
-        >
+        <div class="faculty-ranking-panel">
           <h3>Rank Applicants</h3>
           <p>
             Drag and drop to rank applicants in order of preference. #1 is your
@@ -131,39 +141,22 @@
               name="fellowship_id"
               value="{{ fellowship.get_fellowship_id() }}"
             />
-            <div
-              class="applicantsContainer"
-              style="
-                border: 1px solid #ddd;
-                padding: 15px;
-                border-radius: 5px;
-                margin-bottom: 15px;
-              "
-            >
+            <div class="applicantsContainer ranking-list">
               {% for applicant in applicants %}
               <div
-                class="applicant-item"
+                class="applicant-item ranking-item"
                 draggable="true"
-                style="
-                  padding: 12px;
-                  margin-bottom: 10px;
-                  border: 1px solid #ccc;
-                  border-radius: 4px;
-                  cursor: move;
-                "
                 data-student-id="{{ applicant.student_net_id }}"
               >
                 <strong
                   >{{ applicant.student_first_name }} {{
                   applicant.student_last_name }}</strong
                 >
-                <br /><small
-                  >Net ID: {{ applicant.student_net_id }} | Major: {{
-                  applicant.major }} | Class: {{ applicant.class_year }}</small
-                >
+                <br /><small>Net ID: {{ applicant.student_net_id }} · Major: {{
+                  applicant.major }} · Class: {{ applicant.class_year }}</small>
                 {% if applicant.questions %}
                 <br /><small
-                  style="display: block; margin-top: 5px; color: #666"
+                  class="applicant-statement-preview"
                   >Statement: {{ applicant.questions[:100] }}...</small
                 >
                 {% endif %}
@@ -173,16 +166,7 @@
 
             <button
               type="submit"
-              class="btn btn-primary"
-              style="
-                background: #007bff;
-                color: white;
-                padding: 10px 20px;
-                border: none;
-                border-radius: 4px;
-                cursor: pointer;
-                margin-right: 10px;
-              "
+              class="btn btn-primary ranking-save"
             >
               Save Rankings
             </button>
@@ -251,79 +235,39 @@
               document.addEventListener('DOMContentLoaded', initializeDragDrop{{ fellowship.get_fellowship_id() }});
           </script>
 
-          <style>
-            .applicant-item:hover {
-              background: #f0f0f0;
-              box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-            }
-          </style>
         </div>
 
-        <div
-          style="
-            padding: 20px;
-            background: #f9f9f9;
-            border-radius: 5px;
-            border: 1px solid #e0e0e0;
-          "
-        >
+        <div class="faculty-matching-panel">
           <h3>Matching</h3>
           <form
             method="POST"
             action="{{ url_for('faculty_fellowships') }}"
-            style="margin-bottom: 20px"
+            class="matching-form"
           >
             <input type="hidden" name="action" value="match" />
             <button
               type="submit"
-              class="btn btn-success"
-              style="
-                background: #28a745;
-                color: white;
-                padding: 10px 20px;
-                border: none;
-                border-radius: 4px;
-                cursor: pointer;
-              "
+              class="btn match-button"
             >
               Match Now
             </button>
           </form>
 
           {% if matched_students %}
-          <div
-            style="
-              padding: 15px;
-              background: white;
-              border-left: 4px solid #ccc;
-              border-radius: 4px;
-              margin-top: 15px;
-            "
-          >
-            <h4 style="margin-top: 0; color: #000000">Matched Students</h4>
-            <ul style="list-style: none; padding: 0; margin: 0">
+          <div class="match-result-card">
+            <h4>Matched Students</h4>
+            <ul>
               {% for student_net_id in matched_students %}
-              <li style="padding: 8px 0; border-bottom: 1px solid #ddd">
+              <li>
                 {{ student_net_id }}
               </li>
               {% endfor %}
             </ul>
           </div>
           {% else %}
-          <p
-            style="
-              padding: 15px;
-              background: #fff3cd;
-              border-left: 4px solid #ffc107;
-              border-radius: 4px;
-              color: #856404;
-              margin-top: 15px;
-            "
-          >
-            <em
-              >No matches yet. Make sure applicants have rankings saved, then
-              click "Match Now" to run the matching algorithm.</em
-            >
+          <p class="match-guidance">
+            No matches yet. Save applicant rankings first, then select
+            <strong>Match Now</strong> to run the matching algorithm.
           </p>
           {% endif %}
         </div>

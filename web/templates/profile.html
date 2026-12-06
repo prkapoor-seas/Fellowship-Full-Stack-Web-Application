@@ -72,13 +72,24 @@
         </nav>
       </div>
     </header>
-    <div class="container profile-card">
+    <main class="page-shell profile-page">
 
     {% include "_flashes.html" %}
 
-      <h2 class="profile-header">Profile Information</h2>
+      <div class="page-header profile-page-header">
+        <p class="eyebrow">Account settings</p>
+        <h1>Profile</h1>
+        <p>Keep your personal and academic information up to date.</p>
+      </div>
+
+      <section class="section-card profile-section">
+      <div class="profile-section-heading">
+        <h2>Profile information</h2>
+        <p>Fields shown in gray are managed by the application.</p>
+      </div>
       <form
         id="edit-form"
+        class="profile-form"
         method="POST"
         action="{{ url_for('update_profile') }}"
       >
@@ -279,17 +290,7 @@
         </div>
         <div class="form-row">
           <label>Description:</label>
-          <textarea
-            style="
-              width: 60%;
-              padding: 8px 10px;
-              border: 1px solid #bbb;
-              border-radius: 6px;
-              font-size: 1rem;
-              font-family: Gill Sans, sans-serif;
-            "
-            disabled
-          >
+          <textarea class="profile-readonly-description" disabled>
 {{lab.description}}</textarea
           >
         </div>
@@ -326,146 +327,76 @@
         </div>
         {% endif %}
 
-        <div
-          style="
-            padding-left: 20px;
-            margin-top: 20px;
-            display: flex;
-            justify-content: flex-end;
-            padding-right: 20px;
-          "
-        >
-          <button
-            type="submit"
-            style="
-              padding: 10px 18px;
-              background-color: #1976d2;
-              color: white;
-              border: none;
-              border-radius: 10px;
-              cursor: pointer;
-              font-weight: 500;
-            "
-          >
+        <div class="profile-actions">
+          <a href="{{ url_for('change_password') }}" class="btn btn--ghost">Change password</a>
+          <button type="submit" class="btn btn--primary">
             Save Changes
           </button>
         </div>
 
-            <div style="margin-top: 20px;
-    display: flex;
-    justify-content: center;
-    padding-right: 20px;">
-              <a
-                href="{{ url_for('change_password') }}"
-                style="
-                  padding: 9px 16px;
-                  background-color: #546e7a;
-                  color: white;
-                  border-radius: 10px;
-                  text-decoration: none;
-                  font-weight: 500;
-                  font-size: 14px;
-                  line-height: 1;
-                  display: inline-flex;
-                  align-items: center;
-                  justify-content: center;
-                  cursor: pointer;
-                "
-              >
-                Change Password
-              </a>
-            </div>
-
       </form>
+      </section>
 
       {% if current_user.role == 'student' %}
+      <section class="section-card profile-section profile-resume-section">
+      <div class="profile-section-heading">
+        <h2>Résumé</h2>
+        <p>Your current résumé is used when you apply to a fellowship.</p>
+      </div>
       <form
         id="resume-form"
+        class="profile-resume-form"
         enctype="multipart/form-data"
         method="POST"
         action="{{ url_for('upload_resume') }}"
-        style="margin-top: 20px"
       >
         {% if resume_info %}
 
-        <div class="form-row" style="margin-top: 15px">
-          <label>Replace Resume:</label>
-          <div
-            style="display: flex; gap: 10px; align-items: center; width: 60%"
-          >
+        <div class="profile-resume-toolbar">
+          <div>
+            <span class="field-label">Current résumé</span>
+            <strong>{{ resume_info.filename }}</strong>
+          </div>
+          <div class="profile-resume-upload">
+            <label for="resume-input">Replace résumé</label>
             <input
               type="file"
               id="resume-input"
               name="resume"
               accept=".pdf"
               required
-              style="width: 300px"
             />
-            <button
-              type="submit"
-              class="btn-primary"
-              style="
-                padding: 8px 14px;
-                background-color: #546e7a;
-                color: white;
-                border: none;
-                border-radius: 10px;
-                cursor: pointer;
-                font-weight: 500;
-                font-size: 14px;
-              "
-            >
-              Upload
-            </button>
+            <button type="submit" class="btn btn--secondary">Upload replacement</button>
           </div>
         </div>
 
-        <div style="margin-top: 20px">
+        <div class="profile-resume-viewer">
           <iframe
             src="{{ url_for('view_resume') }}"
-            width="100%"
-            height="600px"
-            style="border: 1px solid #ccc; border-radius: 8px"
+            title="Current résumé preview"
           >
           </iframe>
         </div>
 
         {% else %}
 
-        <div class="form-row">
-          <label>Resume:</label>
-          <div
-            style="display: flex; gap: 10px; align-items: center; width: 60%"
-          >
+        <div class="profile-resume-toolbar">
+          <label for="resume-input">Upload a PDF résumé</label>
+          <div class="profile-resume-upload">
             <input
               type="file"
               id="resume-input"
               name="resume"
               accept=".pdf"
               required
-              style="width: 300px"
             />
-            <button
-              type="submit"
-              class="btn-primary"
-              style="
-                padding: 8px 14px;
-                background-color: #1976d2;
-                color: white;
-                border: none;
-                border-radius: 10px;
-                cursor: pointer;
-                font-weight: 500;
-                font-size: 14px;
-              "
-            >
-              Upload
-            </button>
+            <button type="submit" class="btn btn--primary">Upload résumé</button>
           </div>
         </div>
         {% endif %}
       </form>
+      </section>
       {% endif %}
-    </div>
+    </main>
   </body>
 </html>

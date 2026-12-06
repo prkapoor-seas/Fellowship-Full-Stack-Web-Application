@@ -161,7 +161,14 @@ def saved_fellowships():
     saved_list = get_saved_fellowships(current_user.net_id)
     fellowship_id = None
     saved_ids = get_saved_fellowship_ids(current_user.net_id)
-    return render_template('saved_fellowships.html', fellowships_list=saved_list, fellowship_id=fellowship_id, saved_fellowship_ids=saved_ids)
+    applied_ids = get_applied_fellowships(current_user.net_id)
+    return render_template(
+        'saved_fellowships.html',
+        fellowships_list=saved_list,
+        fellowship_id=fellowship_id,
+        saved_fellowship_ids=saved_ids,
+        applied_fellowship_ids=applied_ids
+    )
 
 @app.route('/application/<int:fellowship_id>/withdraw', methods=['POST'])
 @role_required('student')

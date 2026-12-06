@@ -64,24 +64,48 @@
     </header>
     {% include "_flashes.html" %}
 
-    <main>
-      <h1>All Fellowship Applicants</h1>
+    <main class="page-shell page-shell--wide">
+      <div class="page-header">
+        <p class="eyebrow">Faculty review</p>
+        <h1>All Fellowship Applicants</h1>
+        <p>Review applicants separately for each fellowship you manage.</p>
+      </div>
 
       {% if fellowship_data|length == 0 %}
-      <h2>You have not created any fellowships yet.</h2>
+      <section class="empty-state-card">
+        <span class="empty-state-icon" aria-hidden="true">＋</span>
+        <h2>No fellowships yet</h2>
+        <p>Create a fellowship before reviewing student applications.</p>
+        <a class="btn btn--primary" href="{{ url_for('add_fellowship') }}">Add a fellowship</a>
+      </section>
       {% else %} {% for item in fellowship_data %}
-      <section class="fellowship-table">
-        <h2>{{ item.fellowship.get_fellowship_name() }}</h2>
-        <p><strong>Lab:</strong> {{ item.fellowship.get_lab_name() }}</p>
-        <p><strong>Deadline:</strong> {{ item.fellowship.get_formatted_deadline() }}</p>
-        <p>
-          <strong>Class Years:</strong> {{ item.fellowship.get_class_years() }}
-        </p>
+      <section class="faculty-fellowship-card">
+        <div class="faculty-fellowship-header">
+          <div>
+            <p class="eyebrow">Fellowship {{ loop.index }}</p>
+            <h2>{{ item.fellowship.get_fellowship_name() }}</h2>
+            <p>{{ item.fellowship.get_lab_name() }}</p>
+          </div>
+          <span class="applicant-count-chip">
+            {{ item.applicants|length }} applicant{% if item.applicants|length != 1 %}s{% endif %}
+          </span>
+        </div>
+
+        <div class="faculty-fellowship-summary">
+          <div><span>Deadline</span><strong>{{ item.fellowship.get_formatted_deadline() }}</strong></div>
+          <div><span>Eligible class years</span><strong>{{ item.fellowship.get_class_years().replace(",", ", ") }}</strong></div>
+          <div><span>Review tools</span><strong>Résumé and AI Insights</strong></div>
+        </div>
 
         {% if item.applicants|length == 0 %}
-        <p style="color: #999">No applications yet for this fellowship.</p>
+        <div class="empty-state-card empty-state-card--embedded">
+          <span class="empty-state-icon" aria-hidden="true">○</span>
+          <h3>No applicants yet</h3>
+          <p>Applications for this fellowship will appear here when students submit them.</p>
+          <a class="btn btn--ghost" href="{{ url_for('fellowships') }}">View fellowship listing</a>
+        </div>
         {% else %}
-        <div class="extend-table">
+        <div class="table-wrap table-wrap--wide">
           <table class="result-table">
             <thead>
               <tr>
@@ -107,8 +131,8 @@
                 <td>{{ a.get_email() }}</td>
                 <td>{{ a.get_major() }}</td>
                 <td>{{ a.get_class_year() }}</td>
-                <td>{{ a.get_status() }}</td>
-                <td>{{ a.get_applied_at() }}</td>
+                <td><span class="status-badge status-badge--success">{{ a.get_status()|title }}</span></td>
+                <td class="table-nowrap">{{ a.get_formatted_applied_at() }}</td>
                 <td class="resume-action-cell">
                   <button
                     type="button"
