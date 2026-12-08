@@ -80,6 +80,19 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, and password-reset email |
 | `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
+## Pull request AI summaries
+
+The `PR LLM Summary` GitHub Actions workflow runs when a pull request is opened,
+updated, reopened, or marked ready for review. It sends a bounded representation
+of the PR patches to Gemini and creates or updates one summary comment on the PR.
+
+Add `GEMINI_API_KEY` under **Repository Settings → Secrets and variables →
+Actions → Repository secrets**. You can optionally add a repository variable
+named `GEMINI_MODEL`; otherwise the workflow uses `gemini-3.5-flash-lite`.
+
+The workflow uses `pull_request_target` so it can comment on fork-based PRs, but
+it checks out only the trusted base commit and never executes code from the PR.
+
 ### With Docker (both services)
 
 ```
