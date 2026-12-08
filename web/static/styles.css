@@ -1102,9 +1102,41 @@ th.sortable.desc::after {
   white-space: nowrap;
 }
 
-.status-badge--success {
+.status-badge--success,
+.status-badge--accepted {
   color: #166534;
   background: #dcfce7;
+}
+
+.status-badge--applied {
+  color: #1e40af;
+  background: #dbeafe;
+}
+
+.status-badge--rejected {
+  color: #991b1b;
+  background: #fee2e2;
+}
+
+.decision-actions {
+  display: flex;
+  gap: 8px;
+  justify-content: center;
+  margin: 0;
+}
+
+.decision-button {
+  padding: 8px 12px;
+  color: #fff;
+  white-space: nowrap;
+}
+
+.decision-button--accept {
+  background: #16803c;
+}
+
+.decision-button--reject {
+  background: #b91c1c;
 }
 
 .ranking-card {

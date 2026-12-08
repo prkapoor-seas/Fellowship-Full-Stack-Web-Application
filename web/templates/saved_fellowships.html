@@ -34,13 +34,8 @@
           {% if current_user.role == 'faculty' %}
           <a href="{{ url_for('add_fellowship') }}">Add a Fellowship</a>
           <a
-            href="{{ url_for('faculty_fellowships') }}"
-            class="{% if request.path == '/faculty/fellowships' %}active{% endif %}"
-            >Ranking</a
-          >
-          <a
-            href="{{ url_for('faculty_fellowship_applicants', fellowship_id=fellowship_id) }}"
-            class="{% if request.path == '/faculty/fellowship' %}active{% endif %}"
+            href="{{ url_for('faculty_all_applicants') }}"
+            class="{% if request.path == '/faculty/applicants' %}active{% endif %}"
             >Applicants</a
           >
           {% endif %} {% if current_user.role == 'student' %}

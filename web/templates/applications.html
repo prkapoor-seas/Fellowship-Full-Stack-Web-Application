@@ -65,7 +65,7 @@
 
       <div class="page-header">
         <h1>My Applications</h1>
-        <p>Track submitted applications and rank your preferred fellowships.</p>
+        <p>Track submitted applications and faculty decisions.</p>
       </div>
 
       {% if applications_list|length == 0 %}
@@ -95,7 +95,7 @@
             <td>{{ app.get_class_years().replace(",", "<br />")|safe }}</td>
             <td class="table-nowrap">{{ app.get_formatted_deadline() }}</td>
             <td class="table-nowrap">${{ app.get_stipend() }}</td>
-            <td><span class="status-badge status-badge--success">{{ app.get_status()|title }}</span></td>
+            <td><span class="status-badge status-badge--{{ app.get_status() }}">{{ app.get_status()|title }}</span></td>
             <td class="table-nowrap">{{ app.get_formatted_applied_at() }}</td>
             <td class="table-action-cell">
               <form
@@ -118,128 +118,6 @@
       </table>
       </div>
 
-      <section class="section-card ranking-card">
-        <h2>Rank Your Fellowships</h2>
-        <p>
-          Drag and drop to rank your applied fellowships in order of preference.
-          #1 is your most preferred.
-        </p>
-
-        {% set ranked_ids = student_preferences | map(attribute=0) | list if
-        student_preferences else [] %}
-
-        <form method="POST" id="rankForm" onsubmit="return beforeSubmit();">
-          <div id="applicationsContainer" class="ranking-list">
-            {% if student_preferences %} {% for fid, rank in student_preferences
-            %} {% for app in applications_list %} {% if app.fellowship_id == fid
-            %}
-            <div
-              class="fellowship-item ranking-item"
-              draggable="true"
-              data-fellowship-id="{{ app.fellowship_id }}"
-            >
-              <strong>{{ app.get_fellowship_name() }}</strong> - {{
-              app.get_lab_name() }} <br /><small
-                >Faculty: {{ app.get_faculty_name() }}</small
-              >
-            </div>
-            {% endif %} {% endfor %} {% endfor %} {% endif %} {% for app in
-            applications_list %} {% if app.fellowship_id not in ranked_ids %}
-            <div
-              class="fellowship-item ranking-item"
-              draggable="true"
-              data-fellowship-id="{{ app.fellowship_id }}"
-            >
-              <strong>{{ app.get_fellowship_name() }}</strong> - {{
-              app.get_lab_name() }} <br /><small
-                >Faculty: {{ app.get_faculty_name() }}</small
-              >
-            </div>
-            {% endif %} {% endfor %}
-          </div>
-
-          <button
-            type="submit"
-            class="btn btn-primary ranking-save"
-          >
-            Save Rankings
-          </button>
-        </form>
-
-        <script>
-          let draggedElement = null;
-
-          function initializeDragDrop() {
-            document.querySelectorAll(".fellowship-item").forEach((item) => {
-              item.addEventListener("dragstart", () => {
-                draggedElement = item;
-                item.style.opacity = "0.5";
-              });
-
-              item.addEventListener("dragend", () => {
-                item.style.opacity = "1";
-              });
-
-              item.addEventListener("dragover", (e) => {
-                e.preventDefault();
-              });
-
-              item.addEventListener("drop", (e) => {
-                e.preventDefault();
-                if (draggedElement !== item) {
-                  const container = document.getElementById(
-                    "applicationsContainer"
-                  );
-                  const items = Array.from(
-                    container.querySelectorAll(".fellowship-item")
-                  );
-                  const draggedIndex = items.indexOf(draggedElement);
-                  const targetIndex = items.indexOf(item);
-
-                  if (draggedIndex < targetIndex) {
-                    item.parentNode.insertBefore(
-                      draggedElement,
-                      item.nextSibling
-                    );
-                  } else {
-                    item.parentNode.insertBefore(draggedElement, item);
-                  }
-                }
-              });
-            });
-          }
-
-          function beforeSubmit() {
-            const container = document.getElementById("applicationsContainer");
-            const items = container.querySelectorAll(".fellowship-item");
-            const form = document.getElementById("rankForm");
-
-            form
-              .querySelectorAll('input[type="hidden"]')
-              .forEach((input) => input.remove());
-
-            items.forEach((item) => {
-              const fellowshipId = item.getAttribute("data-fellowship-id");
-              const input = document.createElement("input");
-              input.type = "hidden";
-              input.name = "fellowship_rank[]";
-              input.value = fellowshipId;
-              form.appendChild(input);
-            });
-
-            return true;
-          }
-
-          document.addEventListener("DOMContentLoaded", initializeDragDrop);
-        </script>
-
-        <style>
-          .fellowship-item:hover {
-            background: #e8e8e8;
-            box-shadow: 0 2px 4px rgba(0, 0, 0, 0.1);
-          }
-        </style>
-      </section>
       {% endif %}
     </main>
     <script src="{{ url_for('static', filename='table.js') }}"></script>

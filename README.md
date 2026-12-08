@@ -1,22 +1,20 @@
 # LabsAtYale
 
 A web application for discovering Yale research labs and fellowships, applying
-to them, and matching students to fellowships through a two-sided ranking
-process.
+to them, and helping faculty review and decide on student applications.
 
 ![LabsAtYale home page with the fully loaded hero image](readme/HomePageLoaded.png)
 
 ## Key features
 
 - Searchable directories for fellowships, labs, and faculty.
-- Student applications, saved fellowships, résumé uploads, and preference
-  ranking.
-- Faculty fellowship creation, applicant review, and preference ranking.
+- Student applications, saved fellowships, résumé uploads, and status tracking.
+- Faculty fellowship creation, applicant review, and accept/reject decisions.
 - In-page PDF résumé viewing from the applicant table.
 - Fellowship-specific AI Insights that summarize relevant experience,
   strongest matches, skills, research alignment, gaps, and suggested interview
   questions for faculty review.
-- Two-sided student/faculty matching and a separate A/B analytics service.
+- Faculty application decisions and a separate A/B analytics service.
 
 ## Team
 
@@ -33,7 +31,7 @@ The backend runs as two independent services that communicate only over HTTP.
 
 | Folder | Service | Port | Owns |
 | ------ | ------- | ---- | ---- |
-| `web/` | Main Flask application (pages, auth, applications, matching) | 8080 | `labsatyale.sqlite` |
+| `web/` | Main Flask application (pages, auth, applications, decisions) | 8080 | `labsatyale.sqlite` |
 | `analytics/` | A/B variant assignment, event store, metrics API | 8000 | `ab_events.sqlite`, `ab_tests.json` |
 
 The web app never imports the analytics code — it calls the analytics service
@@ -45,10 +43,9 @@ defaults) if the service is unavailable.
 │   ├── fellowship.py        routes
 │   ├── database.py          data access
 │   ├── Users.py             model classes
-│   ├── matching.py          fellowship matching algorithm
 │   ├── analytics_client.py  HTTP client for the analytics service
 │   ├── templates/  static/
-│   ├── schema.sql  mock.sql  rank.sql
+│   ├── schema.sql  mock.sql
 │   ├── requirements.txt  Dockerfile
 ├── analytics/               analytics service
 │   ├── app.py               HTTP API + dashboard
@@ -78,7 +75,8 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | --- | --- | --- |
 | `APP_SECRET_KEY` | Yes | Signs Flask sessions and security tokens |
 | `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
-| `SMTP_EMAIL` | No | Sends opportunity notifications and password-reset email |
+| `GEMINI_MODEL` | No | Overrides the Gemini model used by the LangChain résumé pipeline |
+| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, and password-reset email |
 | `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
 ### With Docker (both services)
@@ -134,13 +132,11 @@ statement.
 
 ![Current fellowship application form](readme/StudentApplicationForm.png)
 
-Submitted applications appear in the **Applications** tab, where you can withdraw
-from a fellowship or rank your choices for the matching process. Applications
-and the drag-and-drop ranking interface are presented together on this page.
+Submitted applications appear in the **Applications** tab, where students can
+withdraw from a fellowship and track whether faculty have accepted or rejected
+the application.
 
-![Submitted applications and fellowship rankings](readme/StudentApplications.png)
-
-### Faculty and the matching process
+### Faculty application review
 
 Faculty post fellowships from the **Add a Fellowship** tab. The **Generate with
 AI** action uses the fellowship title and the faculty member's lab website to
@@ -154,14 +150,14 @@ Once students have applied, faculty review them from the **Applicants** tab.
 applicant. **AI Insights** analyzes the résumé against that specific
 fellowship's description and displays a structured faculty report on the same
 page. The report is evidence-based decision support; it does not make a hiring
-decision or rank applicants.
+decision for faculty.
 
 ![Fellowship-specific faculty AI Insights](readme/FacultyAIInsights.png)
 
-After students rank their fellowships, faculty rank their applicants and run
-**Match Now** to match students to fellowships.
-
-![Matching process](readme/MatchingProcess.png)
+Faculty can accept or reject each application directly from the applicant table.
+The updated decision is immediately visible to the student in **My Applications**.
+When an application is accepted, LabsAtYale also emails the student using the
+configured SMTP account.
 
 ### Profile
 

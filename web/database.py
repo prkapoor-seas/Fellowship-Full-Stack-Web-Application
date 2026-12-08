@@ -375,6 +375,56 @@ def get_fellowship_applicants(faculty_net_id, fellowship_id):
     return applicants
 
 
+def update_application_status(application_id, faculty_net_id, status):
+    """Update an application when its fellowship belongs to the faculty member."""
+    if status not in {'accepted', 'rejected'}:
+        return False
+
+    with closing(connect(_DATABASE_URL)) as conn:
+        cur = conn.cursor()
+        cur.execute('''
+            UPDATE applications
+            SET status = ?
+            WHERE application_id = ?
+              AND fellowship_id IN (
+                  SELECT f.fellowship_id
+                  FROM fellowships f
+                  JOIN labs l ON f.lab_num = l.lab_num
+                  WHERE l.faculty_net_id = ?
+              )
+        ''', (status, application_id, faculty_net_id))
+        conn.commit()
+        return cur.rowcount == 1
+
+
+def get_application_decision_details(application_id, faculty_net_id):
+    """Return email details for an application owned by the faculty member."""
+    with closing(connect(_DATABASE_URL)) as conn:
+        cur = conn.cursor()
+        cur.execute('''
+            SELECT a.status, student.first_name, student.email,
+                   f.name, l.lab_name
+            FROM applications a
+            JOIN users student ON a.student_net_id = student.net_id
+            JOIN fellowships f ON a.fellowship_id = f.fellowship_id
+            JOIN labs l ON f.lab_num = l.lab_num
+            WHERE a.application_id = ?
+              AND l.faculty_net_id = ?
+        ''', (application_id, faculty_net_id))
+        row = cur.fetchone()
+
+    if not row:
+        return None
+
+    return {
+        'status': row[0],
+        'student_first_name': row[1],
+        'student_email': row[2],
+        'fellowship_name': row[3],
+        'lab_name': row[4],
+    }
+
+
 # get fellowship by id
 def get_fellowship_by_id(fellowship_id):
     """
@@ -514,133 +564,6 @@ def update_student_resume(student_net_id, resume_data, resume_filename):
         except Exception as e:
             print(f"Error updating resume: {e}")
             return False
-
-def save_student_preferences(student_net_id, ranked_fellowship_ids):
-    """
-    Save student's ranked preference list 
-    """
-    try:
-        with closing(connect(_DATABASE_URL)) as conn:
-            cur = conn.cursor()
-
-            # Delete existing preferences
-            cur.execute('DELETE FROM student_preferences WHERE student_net_id = ?', (student_net_id,))
-
-            # Insert new preferences
-            for rank, fellowship_id in enumerate(ranked_fellowship_ids, 1):
-                cur.execute('''
-                    INSERT INTO student_preferences (student_net_id, fellowship_id, preference_rank)
-                    VALUES (?, ?, ?)
-                ''', (student_net_id, fellowship_id, rank))
-                # print(f"DEBUG: Inserted preference - Student: {student_net_id}, Fellowship: {fellowship_id}, Rank: {rank}")
-
-            conn.commit()
-            # print(f"DEBUG: Committed {len(ranked_fellowship_ids)} preferences for {student_net_id}")
-    except Exception as e:
-        print(f"ERROR saving student preferences: {e}")
-        import traceback
-        traceback.print_exc()
-
-def get_student_preferences(student_net_id):
-    """
-    Get student's ranked preference list.
-    """
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-        cur.execute('''
-            SELECT fellowship_id, preference_rank
-            FROM student_preferences
-            WHERE student_net_id = ?
-            ORDER BY preference_rank ASC
-        ''', (student_net_id,))
-        return cur.fetchall()  
-
-def save_faculty_preferences(fellowship_id, ranked_student_ids):
-    """
-    Save faculty's ranked preference list for a fellowship
-    """
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-
-        # Delete existing preferences
-        cur.execute('DELETE FROM faculty_preferences WHERE fellowship_id = ?', (fellowship_id,))
-        # Insert new preferences
-        for rank, student_net_id in enumerate(ranked_student_ids, 1):
-            cur.execute('''
-                INSERT INTO faculty_preferences (fellowship_id, student_net_id, preference_rank)
-                VALUES (?, ?, ?)
-            ''', (fellowship_id, student_net_id, rank))
-        conn.commit()
-
-
-def get_faculty_preferences(fellowship_id):
-    """
-    Get faculty's ranked preference list for a fellowship.
-    """
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-        cur.execute('''
-            SELECT student_net_id, preference_rank
-            FROM faculty_preferences
-            WHERE fellowship_id = ?
-            ORDER BY preference_rank ASC
-        ''', (fellowship_id,))
-        return cur.fetchall()  
-
-
-def get_all_students_with_applications():
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-        cur.execute('''
-            SELECT DISTINCT student_net_id FROM applications
-        ''')
-        return [row[0] for row in cur.fetchall()]
-
-def get_all_fellowships():
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-        cur.execute('''
-            SELECT fellowship_id, COALESCE(capacity, 1) FROM fellowships
-        ''')
-        return cur.fetchall()
-
-def save_matches(matches_dict):
-    """
-    Save matching results. Clears old matches and inserts new ones.
-    """
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-        cur.execute('DELETE FROM matches')
-        for fellowship_id, students in matches_dict.items():
-            if isinstance(students, list):
-                for student_net_id in students:
-                    cur.execute('''
-                        INSERT INTO matches (fellowship_id, student_net_id)
-                        VALUES (?, ?)
-                    ''', (fellowship_id, student_net_id))
-            else:
-                cur.execute('''
-                    INSERT INTO matches (fellowship_id, student_net_id)
-                    VALUES (?, ?)
-                ''', (fellowship_id, students))
-
-        conn.commit()
-
-def get_matches():
-    """Get all matches as {fellowship_id: [student_net_ids]}."""
-    with closing(connect(_DATABASE_URL)) as conn:
-        cur = conn.cursor()
-        cur.execute('''
-            SELECT fellowship_id, student_net_id FROM matches
-            ORDER BY fellowship_id
-        ''')
-        matches_dict = {}
-        for fellowship_id, student_net_id in cur.fetchall():
-            if fellowship_id not in matches_dict:
-                matches_dict[fellowship_id] = []
-            matches_dict[fellowship_id].append(student_net_id)
-
-        return matches_dict
 
 def save_fellowship(student_net_id, fellowship_id):
     with closing(connect(_DATABASE_URL)) as conn:

@@ -1,6 +1,8 @@
 beautifulsoup4==4.15.0
 requests==2.34.2
 google-genai
+langchain-core>=1.7.5
+langchain-google-genai>=4.4.3
 PyMuPDF
 python-docx
 blinker==1.9.0

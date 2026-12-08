@@ -75,39 +75,6 @@ CREATE TABLE IF NOT EXISTS applications (
     UNIQUE (fellowship_id, student_net_id)
 );
 
--- STUDENT PREFERENCES TABLE (for ranking fellowships)
-CREATE TABLE IF NOT EXISTS student_preferences (
-    student_net_id TEXT NOT NULL,
-    fellowship_id INTEGER NOT NULL,
-    preference_rank INTEGER NOT NULL,
-    FOREIGN KEY (student_net_id) REFERENCES students(net_id) ON DELETE CASCADE,
-    FOREIGN KEY (fellowship_id) REFERENCES fellowships(fellowship_id) ON DELETE CASCADE,
-    PRIMARY KEY (student_net_id, fellowship_id),
-    UNIQUE (student_net_id, preference_rank)
-);
-
--- FACULTY PREFERENCES TABLE (for ranking students per fellowship)
-CREATE TABLE IF NOT EXISTS faculty_preferences (
-    fellowship_id INTEGER NOT NULL,
-    student_net_id TEXT NOT NULL,
-    preference_rank INTEGER NOT NULL,
-    FOREIGN KEY (fellowship_id) REFERENCES fellowships(fellowship_id) ON DELETE CASCADE,
-    FOREIGN KEY (student_net_id) REFERENCES students(net_id) ON DELETE CASCADE,
-    PRIMARY KEY (fellowship_id, student_net_id),
-    UNIQUE (fellowship_id, preference_rank)
-);
-
--- MATCHES TABLE (results of matching algorithm)
-CREATE TABLE IF NOT EXISTS matches (
-    fellowship_id INTEGER NOT NULL,
-    student_net_id TEXT NOT NULL,
-    match_id INTEGER PRIMARY KEY AUTOINCREMENT,
-    created_at DATETIME DEFAULT (CURRENT_TIMESTAMP),
-    FOREIGN KEY (fellowship_id) REFERENCES fellowships(fellowship_id) ON DELETE CASCADE,
-    FOREIGN KEY (student_net_id) REFERENCES students(net_id) ON DELETE CASCADE,
-    UNIQUE (fellowship_id, student_net_id)
-);
-
 CREATE TABLE password_resets (
     email TEXT NOT NULL,
     token TEXT NOT NULL,
