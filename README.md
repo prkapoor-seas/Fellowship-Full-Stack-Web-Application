@@ -34,6 +34,7 @@ The backend runs as two independent services that communicate only over HTTP.
 | ------ | ------- | ---- | ---- |
 | `web/` | Main Flask application (pages, auth, applications, decisions) | 8080 | `labsatyale.sqlite` |
 | `analytics/` | A/B variant assignment, event store, metrics API | 8000 | `ab_events.sqlite`, `ab_tests.json` |
+| `browser_assistant/` | Read-only Playwright + Browser Use + Gemini assistant | CLI | Public website pages |
 
 The web app never imports the analytics code — it calls the analytics service
 through `web/analytics_client.py`, and degrades gracefully (short timeouts, safe
@@ -54,6 +55,9 @@ defaults) if the service is unavailable.
 │   ├── store.py             SQLite event store + metrics
 │   ├── ab_tests.json  schema.sql
 │   ├── requirements.txt  Dockerfile  README.md
+├── browser_assistant/       read-only AI browser agent
+│   ├── assistant.py         Playwright check + Browser Use agent
+│   ├── requirements.txt  README.md
 ├── tests/
 ├── docker-compose.yml
 ├── pytest.ini
@@ -92,6 +96,13 @@ named `GEMINI_MODEL`; otherwise the workflow uses `gemini-3.5-flash-lite`.
 
 The workflow uses `pull_request_target` so it can comment on fork-based PRs, but
 it checks out only the trusted base commit and never executes code from the PR.
+
+## Browser assistant
+
+The optional browser assistant uses Playwright's local Chromium, Browser Use,
+and Gemini to perform simple read-only tasks on LabsAtYale, such as searching
+for fellowships or summarizing labs. Setup and examples are in
+`browser_assistant/README.md`.
 
 ### With Docker (both services)
 
