@@ -14,7 +14,7 @@ from database import get_faculty_information, get_labs_information, get_fellowsh
     get_user_by_netid_password, get_user_by_netid, get_fellowship_by_id, get_student_applications, \
     get_fellowships_by_faculty, get_fellowship_applicants, get_student_resume, update_student_resume, \
     update_application_status, get_application_decision_details, get_user_by_email, \
-    get_student_academic_info, \
+    get_student_academic_info, get_eligible_fellowship_ids, \
     save_fellowship, unsave_fellowship, get_saved_fellowship_ids, is_fellowship_saved, get_saved_fellowships, \
     delete_application, delete_fellowship, get_notification_subscribers, \
     subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships
@@ -207,10 +207,11 @@ def recommendations():
             return redirect(url_for('recommendations'))
 
         applied_ids = set(get_applied_fellowships(current_user.net_id))
+        eligible_ids = set(get_eligible_fellowship_ids(current_user.net_id))
         available = [
             fellowship for fellowship in get_fellowship_information()
             if fellowship.get_fellowship_id() not in applied_ids
-            and _is_class_year_eligible(fellowship, academic_info.get('class_year'))
+            and fellowship.get_fellowship_id() in eligible_ids
         ]
 
         if not available:
@@ -551,8 +552,22 @@ def add_fellowship():
         deadline = request.form.get('deadline')
         stipend = request.form.get('stipend')
         class_years = request.form.getlist('class_year[]')
-        allowed_standings = {'Freshman', 'Sophomore', 'Junior', 'Senior'}
+        standing_ranks = {
+            'Freshman': 1,
+            'Sophomore': 2,
+            'Junior': 3,
+            'Senior': 4,
+            'Masters': 5,
+        }
+        allowed_standings = set(standing_ranks)
         class_years = [year for year in class_years if year in allowed_standings]
+        if not class_years:
+            flash("Select a minimum eligible standing.", "warning")
+            return redirect(url_for('add_fellowship'))
+        minimum_standing_rank = min(
+            (standing_ranks[year] for year in class_years),
+            default=1
+        )
         years = ",".join(class_years)
         with connect('labsatyale.sqlite', isolation_level=None, uri=True) as conn:
             with closing(conn.cursor()) as cursor:
@@ -570,9 +585,14 @@ def add_fellowship():
                 lab_num, lab_name, faculty_name = result[0]
 
                 cursor.execute('''
-                 INSERT INTO fellowships (lab_num, name, class_years, description, deadline, stipend)
-                        VALUES (?, ?, ?, ?, ?, ?)
-                ''', (lab_num, fellow_name, years, description, deadline, stipend))
+                 INSERT INTO fellowships (
+                     lab_num, name, class_years, minimum_standing_rank,
+                     description, deadline, stipend
+                 ) VALUES (?, ?, ?, ?, ?, ?, ?)
+                ''', (
+                    lab_num, fellow_name, years, minimum_standing_rank,
+                    description, deadline, stipend
+                ))
 
                 conn.commit()
                 notify_users(fellow_name, class_years)
@@ -593,6 +613,15 @@ def register():
     if role == "Student":
         major = request.form['major']
         class_year = request.form['class_year']
+        standing_by_year = {
+            '2029': 'Freshman',
+            '2028': 'Sophomore',
+            '2027': 'Junior',
+            '2026': 'Senior',
+            'Masters': 'Masters',
+        }
+        academic_standing = standing_by_year.get(class_year)
+        stored_class_year = class_year if class_year.isdigit() else None
         if get_user_by_netid([net_id]):
             return render_template('register.html', role="Student", msg="User already exists")
         elif get_user_by_email([email]):
@@ -606,9 +635,9 @@ def register():
                         VALUES (?, ?, ?, ?, ?, ?)
                     ''',(net_id, first_name, last_name, email, generate_password_hash(password), role.lower()))
                     cursor.execute('''
-                        INSERT INTO students (net_id, class_year, major)
-                        VALUES (?, ?, ?)
-                    ''',(net_id, class_year, major))
+                        INSERT INTO students (net_id, class_year, academic_standing, major)
+                        VALUES (?, ?, ?, ?)
+                    ''',(net_id, stored_class_year, academic_standing, major))
                     conn.commit()
             send_signup_email(email, first_name)
             return redirect(url_for('profile'))
@@ -724,10 +753,17 @@ def profile():
     if current_user.role == 'student':
         with closing(connect('labsatyale.sqlite')) as conn:
             cur = conn.cursor()
-            cur.execute('SELECT class_year, major FROM students WHERE net_id = ?', (current_user.net_id,))
+            cur.execute('''
+                SELECT class_year, major, academic_standing
+                FROM students WHERE net_id = ?
+            ''', (current_user.net_id,))
             result = cur.fetchone()
             if result:
-                student_info = {'class_year': result[0], 'major': result[1]}
+                student_info = {
+                    'class_year': result[2] if result[2] == 'Masters' else result[0],
+                    'major': result[1],
+                    'academic_standing': result[2],
+                }
         email_subscribed = is_subscribed(current_user.net_id)
     elif current_user.role == 'faculty':
         with closing(connect('labsatyale.sqlite')) as conn:
@@ -907,13 +943,25 @@ def update_profile():
             if current_user.role == 'student':
                 major = request.form.get('major', '').strip()
                 class_year = request.form.get('class_year', '')
+                standing_by_year = {
+                    '2029': 'Freshman',
+                    '2028': 'Sophomore',
+                    '2027': 'Junior',
+                    '2026': 'Senior',
+                    'Masters': 'Masters',
+                }
+                academic_standing = standing_by_year.get(class_year)
+                stored_class_year = class_year if class_year.isdigit() else None
 
                 if major:
                     cur.execute('''
                         UPDATE students
-                        SET major = ?, class_year = ?
+                        SET major = ?, class_year = ?, academic_standing = ?
                         WHERE net_id = ?
-                    ''', (major, class_year if class_year else None, current_user.net_id))
+                    ''', (
+                        major, stored_class_year, academic_standing,
+                        current_user.net_id
+                    ))
 
             conn.commit()
 

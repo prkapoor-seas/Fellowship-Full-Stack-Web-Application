@@ -14,6 +14,7 @@ CREATE TABLE IF NOT EXISTS users (
 CREATE TABLE IF NOT EXISTS students (
     net_id TEXT PRIMARY KEY,
     class_year INTEGER CHECK (class_year BETWEEN 1900 AND 2100),
+    academic_standing TEXT CHECK (academic_standing IN ('Freshman','Sophomore','Junior','Senior','Masters')),
     major TEXT,
     resume_data BLOB,
     resume_filename TEXT,
@@ -45,6 +46,7 @@ CREATE TABLE IF NOT EXISTS fellowships (
     lab_num INTEGER,
     name TEXT NOT NULL,
     class_years TEXT,
+    minimum_standing_rank INTEGER NOT NULL DEFAULT 1 CHECK (minimum_standing_rank BETWEEN 1 AND 5),
     description TEXT,
     deadline TEXT,
     stipend INTEGER,

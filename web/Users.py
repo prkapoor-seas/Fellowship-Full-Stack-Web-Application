@@ -25,11 +25,28 @@ CLASS_YEAR_LABELS = {
 
 
 def format_class_years(class_years):
-    """Return display labels for CSV eligibility values, including legacy years."""
+    """Expand stored eligibility into minimum-standing-and-above labels."""
     if not class_years:
         return ""
-    values = (value.strip() for value in str(class_years).split(","))
-    return ",".join(CLASS_YEAR_LABELS.get(value, value) for value in values if value)
+    stored_standings = ["Freshman", "Sophomore", "Junior", "Senior", "Masters"]
+    display_standings = ["Freshman", "Sophomore", "Junior", "Senior", "Master’s"]
+    rank_by_standing = {
+        standing.lower(): rank for rank, standing in enumerate(stored_standings, 1)
+    }
+    values = [
+        CLASS_YEAR_LABELS.get(value.strip(), value.strip())
+        for value in str(class_years).split(",")
+        if value.strip()
+    ]
+    recognized_ranks = [
+        rank_by_standing[value.lower()]
+        for value in values
+        if value.lower() in rank_by_standing
+    ]
+    if not recognized_ranks:
+        return ",".join(values)
+    minimum_rank = min(recognized_ranks)
+    return ",".join(display_standings[minimum_rank - 1:])
 
 
 def format_deadline(deadline):

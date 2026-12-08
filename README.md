@@ -132,6 +132,9 @@ statement.
 The **Recommended for You** tab uses the uploaded résumé to suggest eligible,
 unapplied fellowships. Each suggestion includes supporting résumé evidence and
 unknowns to investigate before applying; it does not predict acceptance.
+Eligibility uses a minimum-standing model: students at or above the fellowship's
+minimum standing qualify, including Master's students for undergraduate-level
+opportunities.
 
 ![Saved fellowships](readme/StudentSavedFellowships.png)
 

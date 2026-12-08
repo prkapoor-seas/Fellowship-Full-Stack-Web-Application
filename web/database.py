@@ -282,12 +282,58 @@ def get_student_academic_info(student_net_id):
     """Return the student's major and class year for eligibility filtering."""
     with closing(connect(_DATABASE_URL)) as conn:
         cur = conn.cursor()
-        cur.execute(
-            'SELECT major, class_year FROM students WHERE net_id = ?',
-            (student_net_id,)
-        )
+        cur.execute('''
+            SELECT major,
+                   COALESCE(
+                       academic_standing,
+                       CASE CAST(class_year AS TEXT)
+                           WHEN '2029' THEN 'Freshman'
+                           WHEN '2028' THEN 'Sophomore'
+                           WHEN '2027' THEN 'Junior'
+                           WHEN '2026' THEN 'Senior'
+                       END,
+                       CAST(class_year AS TEXT)
+                   )
+            FROM students
+            WHERE net_id = ?
+        ''', (student_net_id,))
         row = cur.fetchone()
-    return {'major': row[0], 'class_year': row[1]} if row else None
+    if not row:
+        return None
+    standing = row[1]
+    return {
+        'major': row[0],
+        'academic_standing': standing,
+        'standing_display': "Master’s" if standing == 'Masters' else standing,
+    }
+
+
+def get_eligible_fellowship_ids(student_net_id):
+    """Return fellowships whose minimum standing is met by the student."""
+    with closing(connect(_DATABASE_URL)) as conn:
+        cur = conn.cursor()
+        cur.execute('''
+            SELECT f.fellowship_id
+            FROM fellowships f
+            JOIN students s ON s.net_id = ?
+            WHERE CASE COALESCE(
+                    s.academic_standing,
+                    CASE CAST(s.class_year AS TEXT)
+                        WHEN '2029' THEN 'Freshman'
+                        WHEN '2028' THEN 'Sophomore'
+                        WHEN '2027' THEN 'Junior'
+                        WHEN '2026' THEN 'Senior'
+                    END
+                )
+                    WHEN 'Freshman' THEN 1
+                    WHEN 'Sophomore' THEN 2
+                    WHEN 'Junior' THEN 3
+                    WHEN 'Senior' THEN 4
+                    WHEN 'Masters' THEN 5
+                    ELSE 0
+                  END >= COALESCE(f.minimum_standing_rank, 1)
+        ''', (student_net_id,))
+        return [row[0] for row in cur.fetchall()]
 
 
 def get_fellowships_by_faculty(faculty_net_id):
@@ -353,7 +399,8 @@ def get_fellowship_applicants(faculty_net_id, fellowship_id):
 
     query = '''
         SELECT a.application_id, s.net_id, su.first_name, su.last_name, su.email,
-               s.major, s.class_year, a.status, a.applied_at, a.questions
+               s.major, COALESCE(s.academic_standing, CAST(s.class_year AS TEXT)),
+               a.status, a.applied_at, a.questions
         FROM applications a
         JOIN students s ON a.student_net_id = s.net_id
         JOIN users su ON s.net_id = su.net_id

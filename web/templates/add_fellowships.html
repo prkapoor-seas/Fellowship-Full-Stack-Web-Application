@@ -67,16 +67,18 @@
         </div>
 
         <div class="form-row">
-          <label>Class Years:</label>
+          <label>Minimum Standing:</label>
           <details class="multi-select" id="class-year-input">
-            <summary>Select class years</summary>
+            <summary>Select the lowest eligible standing</summary>
             <div class="multi-select-options">
-              <label><input type="checkbox" name="class_year[]" value="Freshman" /> Freshman</label>
-              <label><input type="checkbox" name="class_year[]" value="Sophomore" /> Sophomore</label>
-              <label><input type="checkbox" name="class_year[]" value="Junior" /> Junior</label>
-              <label><input type="checkbox" name="class_year[]" value="Senior" /> Senior</label>
+              <label><input type="radio" name="class_year[]" value="Freshman" /> Freshman</label>
+              <label><input type="radio" name="class_year[]" value="Sophomore" /> Sophomore</label>
+              <label><input type="radio" name="class_year[]" value="Junior" /> Junior</label>
+              <label><input type="radio" name="class_year[]" value="Senior" /> Senior</label>
+              <label><input type="radio" name="class_year[]" value="Masters" /> Master’s</label>
             </div>
           </details>
+          <small>Students at the selected minimum standing or any higher standing are eligible.</small>
         </div>
 
         <div class="form-row">
