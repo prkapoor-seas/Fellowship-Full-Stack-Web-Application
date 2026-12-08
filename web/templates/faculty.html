@@ -40,6 +40,7 @@
             {% if current_user.role == 'student' %}
             <a href="{{ url_for('applications') }}" class="{% if request.path == '/applications' %}active{% endif %}">Applications</a>
             <a href="{{ url_for('saved_fellowships') }}" class="{% if request.path == '/saved_fellowships' %}active{% endif %}">Saved Fellowships</a>
+            <a href="{{ url_for('recommendations') }}" class="{% if request.path == '/recommendations' %}active{% endif %}">Recommended for You</a>
           {% endif %}
 
           {% if current_user.is_authenticated %}

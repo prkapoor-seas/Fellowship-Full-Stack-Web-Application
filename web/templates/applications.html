@@ -45,6 +45,7 @@
             class="{% if request.path == '/saved_fellowships' %}active{% endif %}"
             >Saved Fellowships</a
           >
+          <a href="{{ url_for('recommendations') }}" class="{% if request.path == '/recommendations' %}active{% endif %}">Recommended for You</a>
           {% endif %}
 
           <a

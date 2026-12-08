@@ -9,6 +9,7 @@ to them, and helping faculty review and decide on student applications.
 
 - Searchable directories for fellowships, labs, and faculty.
 - Student applications, saved fellowships, résumé uploads, and status tracking.
+- LangChain-powered, résumé-based fellowship recommendations with supporting rationale.
 - Faculty fellowship creation, applicant review, and accept/reject decisions.
 - In-page PDF résumé viewing from the applicant table.
 - Fellowship-specific AI Insights that summarize relevant experience,
@@ -127,6 +128,10 @@ account.
 Logged in as a `student`, you can view and apply for fellowships, and save
 fellowships to apply for later. An application takes a résumé and a personal
 statement.
+
+The **Recommended for You** tab uses the uploaded résumé to suggest eligible,
+unapplied fellowships. Each suggestion includes supporting résumé evidence and
+unknowns to investigate before applying; it does not predict acceptance.
 
 ![Saved fellowships](readme/StudentSavedFellowships.png)
 

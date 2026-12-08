@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <title>Recommended for You - LabsAtYale</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="inner_topbar">
+        <div class="logo"><a class="logotext" href="{{ url_for('index') }}">LabsAtYale</a></div>
+        <nav class="navigationBar">
+          <a href="{{ url_for('fellowships') }}">Fellowships</a>
+          <a href="{{ url_for('labs') }}">Labs</a>
+          <a href="{{ url_for('faculty') }}">Faculty</a>
+          <a href="{{ url_for('applications') }}">Applications</a>
+          <a href="{{ url_for('saved_fellowships') }}">Saved Fellowships</a>
+          <a href="{{ url_for('recommendations') }}" class="active">Recommended for You</a>
+          <a href="{{ url_for('profile') }}">Profile</a>
+          <a href="{{ url_for('logout') }}">Logout</a>
+        </nav>
+      </div>
+    </header>
+    {% include "_flashes.html" %}
+
+    <main class="page-shell recommendations-page">
+      <div class="page-header">
+        <p class="eyebrow">Personalized discovery</p>
+        <h1>Recommended for You</h1>
+        <p>Explore fellowships aligned with evidence in your résumé.</p>
+      </div>
+
+      {% if not resume_info %}
+      <section class="empty-state-card recommendation-empty-state">
+        <span class="empty-state-icon" aria-hidden="true">↥</span>
+        <h2>Upload your résumé to get recommendations</h2>
+        <p>We use the experience and skills stated in your résumé to identify relevant fellowships.</p>
+        <a class="btn btn--primary" href="{{ url_for('profile') }}">Upload résumé</a>
+      </section>
+      {% else %}
+      <section class="recommendation-controls section-card">
+        <div>
+          <h2>Build your recommendations</h2>
+          <p>
+            Using <strong>{{ resume_info.filename }}</strong>
+            {% if academic_info.class_year %}and opportunities open to {{ academic_info.class_year }} students{% endif %}.
+          </p>
+        </div>
+        <form method="POST">
+          <button class="btn btn--primary" type="submit">
+            {% if recommendation_results %}Refresh recommendations{% else %}Find my matches{% endif %}
+          </button>
+        </form>
+      </section>
+
+      {% if recommendation_results %}
+      <section class="recommendation-intro">
+        <h2>Your strongest opportunities</h2>
+        <p>{{ recommendation_results.summary }}</p>
+        <p class="recommendation-note">These suggestions are based only on your résumé and fellowship descriptions. Review each opportunity before applying.</p>
+      </section>
+
+      {% if recommended_fellowships %}
+      <div class="recommendation-grid">
+        {% for item in recommended_fellowships %}
+        {% set fellowship = item.fellowship %}
+        {% set recommendation = item.recommendation %}
+        <article class="recommendation-card">
+          <div class="recommendation-card-header">
+            <div>
+              <p class="eyebrow">Recommendation {{ loop.index }}</p>
+              <h2>{{ fellowship.get_fellowship_name() }}</h2>
+              <p>{{ fellowship.get_lab_name() }}</p>
+            </div>
+            <span class="deadline-chip">Due {{ fellowship.get_formatted_deadline() }}</span>
+          </div>
+
+          <div class="recommendation-rationale">
+            <h3>Why it may fit</h3>
+            <p>{{ recommendation.rationale }}</p>
+          </div>
+
+          <div class="recommendation-details">
+            <section>
+              <h3>Evidence from your résumé</h3>
+              {% if recommendation.matching_evidence %}
+              <ul>{% for evidence in recommendation.matching_evidence %}<li>{{ evidence }}</li>{% endfor %}</ul>
+              {% else %}<p>No direct evidence was identified.</p>{% endif %}
+            </section>
+            <section>
+              <h3>Questions to investigate</h3>
+              {% if recommendation.gaps_or_unknowns %}
+              <ul>{% for gap in recommendation.gaps_or_unknowns %}<li>{{ gap }}</li>{% endfor %}</ul>
+              {% else %}<p>No major unknowns were identified from the available description.</p>{% endif %}
+            </section>
+          </div>
+
+          <div class="recommendation-actions">
+            {% if fellowship.get_lab_website() %}
+            <a class="btn btn--ghost" href="{{ fellowship.get_lab_website() }}" target="_blank" rel="noopener noreferrer">Visit lab website</a>
+            {% endif %}
+            <a class="btn btn--primary" href="{{ url_for('apply_fellowship', fellowship_id=fellowship.get_fellowship_id()) }}">View and apply</a>
+          </div>
+        </article>
+        {% endfor %}
+      </div>
+      {% else %}
+      <section class="empty-state-card">
+        <h2>No recommendations were returned</h2>
+        <p>Try again later or browse all fellowships directly.</p>
+        <a class="btn btn--ghost" href="{{ url_for('fellowships') }}">Browse fellowships</a>
+      </section>
+      {% endif %}
+      {% endif %}
+      {% endif %}
+    </main>
+  </body>
+</html>

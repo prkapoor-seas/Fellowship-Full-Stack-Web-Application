@@ -14,6 +14,7 @@ from database import get_faculty_information, get_labs_information, get_fellowsh
     get_user_by_netid_password, get_user_by_netid, get_fellowship_by_id, get_student_applications, \
     get_fellowships_by_faculty, get_fellowship_applicants, get_student_resume, update_student_resume, \
     update_application_status, get_application_decision_details, get_user_by_email, \
+    get_student_academic_info, \
     save_fellowship, unsave_fellowship, get_saved_fellowship_ids, is_fellowship_saved, get_saved_fellowships, \
     delete_application, delete_fellowship, get_notification_subscribers, \
     subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships
@@ -36,7 +37,7 @@ import requests
 from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
-from resume_insights_chain import generate_faculty_insights
+from resume_insights_chain import generate_faculty_insights, generate_student_recommendations
 
 # Load secrets from .env (gitignored). Copy .env.example to .env and fill it in.
 load_dotenv()
@@ -167,6 +168,103 @@ def saved_fellowships():
         fellowship_id=fellowship_id,
         saved_fellowship_ids=saved_ids,
         applied_fellowship_ids=applied_ids
+    )
+
+
+def _is_class_year_eligible(fellowship, class_year):
+    if not class_year:
+        return True
+    class_year_labels = {
+        '2026': 'senior',
+        '2027': 'junior',
+        '2028': 'sophomore',
+        '2029': 'freshman',
+    }
+    normalized_year = str(class_year).strip().lower()
+    student_years = {normalized_year, class_year_labels.get(normalized_year, normalized_year)}
+    eligible_years = {
+        value.strip().lower()
+        for value in fellowship.get_class_years().split(',')
+        if value.strip()
+    }
+    eligible_years.update(
+        class_year_labels.get(value, value) for value in tuple(eligible_years)
+    )
+    return bool(student_years & eligible_years)
+
+
+@app.route('/recommendations', methods=['GET', 'POST'])
+@role_required('student')
+def recommendations():
+    resume_info = get_student_resume(current_user.net_id)
+    academic_info = get_student_academic_info(current_user.net_id) or {}
+    recommendation_results = None
+    recommended_fellowships = []
+
+    if request.method == 'POST':
+        if not resume_info:
+            flash("Upload a résumé before generating recommendations.", "warning")
+            return redirect(url_for('recommendations'))
+
+        applied_ids = set(get_applied_fellowships(current_user.net_id))
+        available = [
+            fellowship for fellowship in get_fellowship_information()
+            if fellowship.get_fellowship_id() not in applied_ids
+            and _is_class_year_eligible(fellowship, academic_info.get('class_year'))
+        ]
+
+        if not available:
+            flash("There are no eligible unapplied fellowships to recommend right now.", "warning")
+        else:
+            contexts = [
+                {
+                    'fellowship_id': fellowship.get_fellowship_id(),
+                    'position_title': fellowship.get_fellowship_name(),
+                    'lab_name': fellowship.get_lab_name(),
+                    'position_description': fellowship.get_description(),
+                    'eligible_class_years': fellowship.get_class_years(),
+                    'deadline': fellowship.get_formatted_deadline(),
+                }
+                for fellowship in available
+            ]
+
+            try:
+                parsed_resume = extract_resume_data(
+                    resume_info['data'], resume_info['filename']
+                )
+                recommendation_results = generate_student_recommendations(
+                    parsed_resume, contexts
+                )
+
+                fellowship_by_id = {
+                    fellowship.get_fellowship_id(): fellowship
+                    for fellowship in available
+                }
+                seen_ids = set()
+                for recommendation in recommendation_results.get('recommendations', [])[:5]:
+                    fellowship_id = recommendation.get('fellowship_id')
+                    fellowship = fellowship_by_id.get(fellowship_id)
+                    if fellowship and fellowship_id not in seen_ids:
+                        recommended_fellowships.append({
+                            'fellowship': fellowship,
+                            'recommendation': recommendation,
+                        })
+                        seen_ids.add(fellowship_id)
+            except (ValueError, pymupdf.FileDataError):
+                flash("Unable to extract readable content from your résumé.", "danger")
+            except Exception:
+                app.logger.exception(
+                    "Unable to generate fellowship recommendations for %s",
+                    current_user.net_id
+                )
+                flash("Recommendations are temporarily unavailable. Please try again.", "danger")
+
+    return render_template(
+        'recommendations.html',
+        resume_info=resume_info,
+        academic_info=academic_info,
+        recommendation_results=recommendation_results,
+        recommended_fellowships=recommended_fellowships,
     )
 
 @app.route('/application/<int:fellowship_id>/withdraw', methods=['POST'])

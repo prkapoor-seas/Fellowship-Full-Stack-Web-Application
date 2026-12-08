@@ -1,5 +1,11 @@
 import fellowship
-from resume_insights_chain import FacultyInsights, ResumeEvidence, ResumeProfile
+from resume_insights_chain import (
+    FacultyInsights,
+    FellowshipRecommendation,
+    ResumeEvidence,
+    ResumeProfile,
+    StudentRecommendations,
+)
 
 
 class FakeFellowship:
@@ -71,3 +77,33 @@ def test_resume_profile_defaults_missing_sections_to_empty_lists():
     profile = ResumeProfile()
     assert profile.projects == []
     assert profile.technical_skills == []
+
+
+def test_student_recommendations_use_fellowship_ids_and_rationales():
+    result = StudentRecommendations(
+        summary="Two opportunities align with documented robotics work.",
+        recommendations=[
+            FellowshipRecommendation(
+                fellowship_id=10,
+                rationale="The project uses relevant perception methods.",
+                matching_evidence=["Built a computer-vision pipeline."],
+                gaps_or_unknowns=["No ROS experience is listed."],
+            )
+        ],
+    ).model_dump()
+
+    assert result["recommendations"][0]["fellowship_id"] == 10
+    assert "perception" in result["recommendations"][0]["rationale"]
+
+
+def test_class_year_filter_supports_labels_and_legacy_years():
+    fellowship = FakeFellowship()
+    fellowship.get_class_years = lambda: "Junior, Senior"
+
+    assert fellowship_module_year_eligible(fellowship, "Senior") is True
+    assert fellowship_module_year_eligible(fellowship, "2026") is True
+    assert fellowship_module_year_eligible(fellowship, "Freshman") is False
+
+
+def fellowship_module_year_eligible(fellowship_record, class_year):
+    return fellowship._is_class_year_eligible(fellowship_record, class_year)

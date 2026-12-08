@@ -278,6 +278,18 @@ def get_user_by_email(q):
                 return None
 
 
+def get_student_academic_info(student_net_id):
+    """Return the student's major and class year for eligibility filtering."""
+    with closing(connect(_DATABASE_URL)) as conn:
+        cur = conn.cursor()
+        cur.execute(
+            'SELECT major, class_year FROM students WHERE net_id = ?',
+            (student_net_id,)
+        )
+        row = cur.fetchone()
+    return {'major': row[0], 'class_year': row[1]} if row else None
+
+
 def get_fellowships_by_faculty(faculty_net_id):
     """
     Retrieve all fellowships for a given faculty along with faculty name.

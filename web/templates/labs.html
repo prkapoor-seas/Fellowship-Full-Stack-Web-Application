@@ -68,6 +68,7 @@
           >
             Saved Fellowships
           </a>
+          <a href="{{ url_for('recommendations') }}" class="{% if request.path == '/recommendations' %}active{% endif %}">Recommended for You</a>
           {% endif %}
 
           {% if current_user.is_authenticated %}
