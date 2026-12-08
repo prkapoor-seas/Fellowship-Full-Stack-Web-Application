@@ -50,3 +50,38 @@ def test_upsert_comment_updates_existing_bot_comment(monkeypatch):
     assert calls[-1][0] == "https://api.github.test/comments/99"
     assert calls[-1][1] == "PATCH"
     assert "Summary text" in calls[-1][2]["body"]
+
+
+def test_upsert_comment_creates_comment_when_marker_is_missing(monkeypatch):
+    calls = []
+
+    def fake_request(url, token, method="GET", payload=None):
+        calls.append((url, method, payload))
+        return [] if method == "GET" else {}
+
+    monkeypatch.setattr(summarize_pr, "github_request", fake_request)
+    summarize_pr.upsert_comment(
+        "https://api.github.test", "owner/repo", 12, "token", "New summary"
+    )
+
+    assert calls[-1][1] == "POST"
+    assert calls[-1][0].endswith("/issues/12/comments")
+
+
+def test_generate_summary_rejects_empty_llm_response(monkeypatch):
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return type("Response", (), {"text": ""})()
+
+    class FakeClient:
+        models = FakeModels()
+
+    monkeypatch.setattr(summarize_pr.genai, "Client", lambda api_key: FakeClient())
+    try:
+        summarize_pr.generate_summary(
+            "key", "model", {"title": "Title", "body": "Body"}, "patch"
+        )
+    except RuntimeError as exc:
+        assert "empty summary" in str(exc)
+    else:
+        raise AssertionError("Expected an empty LLM response to fail")
