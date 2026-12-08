@@ -37,4 +37,9 @@ jobs:
           python -m pip install -r web/requirements.txt -r analytics/requirements.txt
 
       - name: Run tests
-        run: python -m pytest
+        run: >-
+          python -m pytest
+          --cov=web
+          --cov=analytics
+          --cov-report=term-missing
+          --cov-fail-under=40
