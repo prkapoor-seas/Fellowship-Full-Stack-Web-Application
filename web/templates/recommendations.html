@@ -9,16 +9,7 @@
     <header class="topbar">
       <div class="inner_topbar">
         <div class="logo"><a class="logotext" href="{{ url_for('index') }}">LabsAtYale</a></div>
-        <nav class="navigationBar">
-          <a href="{{ url_for('fellowships') }}">Fellowships</a>
-          <a href="{{ url_for('labs') }}">Labs</a>
-          <a href="{{ url_for('faculty') }}">Faculty</a>
-          <a href="{{ url_for('applications') }}">Applications</a>
-          <a href="{{ url_for('saved_fellowships') }}">Saved Fellowships</a>
-          <a href="{{ url_for('recommendations') }}" class="active">Recommended for You</a>
-          <a href="{{ url_for('profile') }}">Profile</a>
-          <a href="{{ url_for('logout') }}">Logout</a>
-        </nav>
+        {% include "_nav.html" %}
       </div>
     </header>
     {% include "_flashes.html" %}

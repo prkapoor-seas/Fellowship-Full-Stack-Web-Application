@@ -85,3 +85,66 @@ def test_generate_summary_rejects_empty_llm_response(monkeypatch):
         assert "empty summary" in str(exc)
     else:
         raise AssertionError("Expected an empty LLM response to fail")
+
+
+def test_completed_pr_run_resolves_current_nondraft_pr(monkeypatch):
+    calls = []
+
+    def fake_request(url, token):
+        calls.append(url)
+        return {
+            "number": 12, "state": "open", "draft": False,
+            "head": {"sha": "commit123"},
+            "base": {"repo": {"full_name": "owner/repo"}},
+        }
+
+    monkeypatch.setattr(summarize_pr, "github_request", fake_request)
+    event = {"workflow_run": {
+        "event": "pull_request", "head_sha": "commit123",
+        "pull_requests": [{"number": 12}],
+    }}
+    result = summarize_pr.get_current_pull_request(
+        event, "https://api.github.test", "owner/repo", "token"
+    )
+    assert result["number"] == 12
+    assert calls == ["https://api.github.test/repos/owner/repo/pulls/12"]
+
+
+def test_completed_pr_run_skips_draft_or_outdated_commit(monkeypatch):
+    event = {"workflow_run": {
+        "event": "pull_request", "head_sha": "old-commit",
+        "pull_requests": [{"number": 12}],
+    }}
+    for draft, head_sha in [(True, "old-commit"), (False, "new-commit")]:
+        monkeypatch.setattr(summarize_pr, "github_request", lambda url, token: {
+            "number": 12, "state": "open", "draft": draft,
+            "head": {"sha": head_sha},
+            "base": {"repo": {"full_name": "owner/repo"}},
+        })
+        assert summarize_pr.get_current_pull_request(
+            event, "https://api.github.test", "owner/repo", "token"
+        ) is None
+
+
+def test_completed_pr_run_finds_fork_pr_without_embedded_association(monkeypatch):
+    calls = []
+
+    def fake_request(url, token):
+        calls.append(url)
+        if url.endswith("/pulls"):
+            return [{"number": 12}]
+        return {
+            "number": 12, "state": "open", "draft": False,
+            "head": {"sha": "commit123"},
+            "base": {"repo": {"full_name": "owner/repo"}},
+        }
+
+    monkeypatch.setattr(summarize_pr, "github_request", fake_request)
+    event = {"workflow_run": {
+        "event": "pull_request", "head_sha": "commit123",
+        "pull_requests": [],
+    }}
+    assert summarize_pr.get_current_pull_request(
+        event, "https://api.github.test", "owner/repo", "token"
+    )["number"] == 12
+    assert calls[0].endswith("/commits/commit123/pulls")

@@ -60,6 +60,9 @@ body {
 .navigationBar {
   background: transparent;
   display: flex;
+  min-width: 0;
+  flex-wrap: wrap;
+  justify-content: flex-end;
   gap: 0.8rem;
   padding: 1rem 2rem;
   border-radius: 12px;
@@ -68,7 +71,23 @@ body {
 .navigationBar a {
   color: white;
   font-weight: 600;
-  padding: 0.5rem 1rem;
+  padding: 0.5rem 0.65rem;
+  white-space: nowrap;
+}
+
+.application-message-link {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+@media (max-width: 760px) {
+  .topbar { padding: 8px 12px; }
+  .inner_topbar { flex-direction: column; padding: 0; }
+  .navigationBar { justify-content: center; padding: 0.5rem 0; gap: 0.25rem; }
+  .navigationBar a { padding: 0.4rem 0.5rem; }
 }
 
 nav a {
