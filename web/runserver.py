@@ -52,6 +52,8 @@ def check_database():
     Checks the database labsatyale.sqlite in the root directory and is accessible.
 
     """
+    if os.environ.get('DATABASE_URL'):
+        return
     if not os.path.exists(DB_PATH):
         print(f"Database '{DB_PATH}' does not exist", file=stderr)
         sys.exit(1)

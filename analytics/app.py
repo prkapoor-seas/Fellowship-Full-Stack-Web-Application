@@ -2,7 +2,7 @@
 Analytics service -- HTTP API for A/B testing.
 
 This is one of the two backend services (the other is the main Flask
-application). It owns ab_tests.json and the ab_events.sqlite event store; the
+application). It owns ab_tests.json and a PostgreSQL event store; the
 main app talks to it over HTTP via analytics_client.py.
 
 Endpoints:

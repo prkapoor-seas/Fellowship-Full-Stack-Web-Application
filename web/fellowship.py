@@ -1,7 +1,7 @@
 from contextlib import closing
 from functools import wraps
 from pathlib import Path
-from sqlite3 import connect
+from db_connection import connect
 
 import uuid
 import json

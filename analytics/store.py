@@ -1,14 +1,12 @@
 """
-Event store for the Analytics service, backed by a dedicated SQLite database
-(ab_events.sqlite), separate from the main application's database.
+Event store for the Analytics service, backed by its PostgreSQL database,
+separate from the main application's database.
 
-    - each event is a single INSERT (no full-file rewrite), so high-rate load
-      from the simulation scripts is cheap;
-    - WAL mode lets metrics reads run without blocking the writer;
+    - each event is a single INSERT;
     - per-variant metrics are one GROUP BY query.
 
-The database path defaults to ab_events.sqlite next to this module; override
-with the AB_DB_PATH environment variable (e.g. a mounted volume in a container).
+ANALYTICS_DATABASE_URL supplies the PostgreSQL connection URL. AB_DB_PATH is
+only used by legacy SQLite unit tests.
 
 Public interface:
     write_ab_log(data)   -- append one event dict
@@ -19,7 +17,7 @@ Public interface:
 
 from contextlib import closing
 from datetime import datetime
-from sqlite3 import connect
+from .db_connection import connect, is_postgres
 import os
 import math
 
@@ -35,6 +33,9 @@ def _init_db():
     """Create the ab_events table (and enable WAL) once per process."""
     global _initialized
     if _initialized:
+        return
+    if os.environ.get('ANALYTICS_DATABASE_URL'):
+        _initialized = True
         return
     with open(_SCHEMA_FILE, "r") as f:
         schema = f.read()
@@ -56,7 +57,8 @@ def write_ab_log(data):
     # timeout + busy_timeout: under concurrent load (e.g. the simulation
     # scripts) writers wait for the lock instead of raising "database is locked".
     with closing(connect(DB_FILE, timeout=10.0)) as conn:
-        conn.execute("PRAGMA busy_timeout = 10000")
+        if not is_postgres(conn):
+            conn.execute("PRAGMA busy_timeout = 10000")
         conn.execute(
             """
             INSERT INTO ab_events (event, test, variant, visitor, created_at)
@@ -152,7 +154,8 @@ def register_genai_approaches(approaches):
                 ON CONFLICT(approach_id) DO UPDATE SET
                     display_name = excluded.display_name,
                     prompt_version = excluded.prompt_version,
-                    updated_at = datetime('now')
+                    updated_at = ''' + ("to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')"
+                                      if is_postgres(conn) else "datetime('now')") + '''
             ''', (
                 approach["id"], approach["name"], approach["prompt_version"]
             ))
@@ -221,8 +224,12 @@ def record_genai_preference(comparison_id, approach_a, approach_b, preferred, k=
     """
     _init_db()
     with closing(connect(DB_FILE, timeout=10.0)) as conn:
-        conn.execute("PRAGMA busy_timeout = 10000")
+        if not is_postgres(conn):
+            conn.execute("PRAGMA busy_timeout = 10000")
         conn.execute("BEGIN IMMEDIATE")
+        if is_postgres(conn):
+            conn.execute('SELECT pg_advisory_xact_lock(hashtext(?))',
+                         (comparison_id,))
         existing = conn.execute(
             "SELECT 1 FROM genai_elo_events WHERE comparison_id = ?",
             (comparison_id,),
@@ -235,7 +242,9 @@ def record_genai_preference(comparison_id, approach_a, approach_b, preferred, k=
             SELECT approach_id, rating
             FROM genai_approach_ratings
             WHERE approach_id IN (?, ?)
-        ''', (approach_a, approach_b)).fetchall()
+            ORDER BY approach_id
+        ''' + (' FOR UPDATE' if is_postgres(conn) else ''),
+        (approach_a, approach_b)).fetchall()
         ratings = dict(rows)
         if len(ratings) != 2:
             conn.rollback()
@@ -265,7 +274,8 @@ def record_genai_preference(comparison_id, approach_a, approach_b, preferred, k=
                 UPDATE genai_approach_ratings
                 SET rating = ?, wins = wins + ?, losses = losses + ?,
                     ties = ties + ?, comparisons = comparisons + 1,
-                    updated_at = datetime('now')
+                    updated_at = ''' + ("to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')"
+                                      if is_postgres(conn) else "datetime('now')") + '''
                 WHERE approach_id = ?
             ''', (rating, *outcome, approach_id))
 
