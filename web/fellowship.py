@@ -9,6 +9,7 @@ import hashlib
 import random
 import secrets
 import hmac
+import logging
 
 import pymupdf
 from itsdangerous import URLSafeTimedSerializer
@@ -26,7 +27,7 @@ from database import get_faculty_information, get_labs_information, get_fellowsh
     create_description_comparison, get_description_comparison, mark_description_preference
 from database import (
     get_application_conversation, get_message_inbox, create_application_message,
-    claim_message_email, finish_message_email,
+    queue_message_email_retry, delete_application_message,
 )
 import analytics_client
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
@@ -673,7 +674,7 @@ def send_message_email(message):
         smtp.sendmail(smtp_email, message['recipient_email'], email.as_string())
         return True
     except Exception:
-        current_app.logger.exception('Could not send application message email')
+        logging.getLogger(__name__).exception('Could not send application message email')
         return False
     finally:
         if smtp is not None:
@@ -681,15 +682,6 @@ def send_message_email(message):
                 smtp.quit()
             except Exception:
                 pass
-
-
-def _deliver_message_email(message_id, sender_net_id):
-    message = claim_message_email(message_id, sender_net_id)
-    if message is None:
-        return False
-    sent = send_message_email(message)
-    finish_message_email(message_id, sent)
-    return sent
 
 
 def _message_csrf_token():
@@ -733,10 +725,8 @@ def application_messages(application_id):
             return 'Conversation not found', 404
         elif current_user.net_id == conversation['student_net_id']:
             flash('Message sent to the faculty inbox.', 'success')
-        elif _deliver_message_email(message_id, current_user.net_id):
-            flash('Message sent and emailed.', 'success')
         else:
-            flash('Message saved, but email delivery failed. Use Retry email to send the copy.', 'warning')
+            flash('Message sent. The email copy to the student is queued.', 'success')
         return redirect(url_for('application_messages', application_id=application_id))
     return render_template('application_messages.html', conversation=conversation,
                            csrf_token=_message_csrf_token())
@@ -747,16 +737,20 @@ def application_messages(application_id):
 def retry_message_email(application_id, message_id):
     if not _valid_message_csrf():
         return 'Invalid form token', 400
-    conversation = get_application_conversation(application_id, current_user.net_id)
-    if conversation is None or not any(
-        m['message_id'] == message_id and m['sender_net_id'] == current_user.net_id
-        and m['email_status'] == 'failed' for m in conversation['messages']
-    ):
+    if not queue_message_email_retry(application_id, message_id, current_user.net_id):
         return 'Message not found', 404
-    if _deliver_message_email(message_id, current_user.net_id):
-        flash('Email copy sent.', 'success')
-    else:
-        flash('Email delivery failed. Check the server email configuration.', 'warning')
+    flash('Email copy queued for another attempt.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
+
+
+@app.route('/messages/<int:application_id>/<int:message_id>/delete', methods=['POST'])
+@role_required('student', 'faculty')
+def delete_message(application_id, message_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    if not delete_application_message(application_id, message_id, current_user.net_id):
+        return 'Message not found', 404
+    flash('Message deleted from the conversation.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 

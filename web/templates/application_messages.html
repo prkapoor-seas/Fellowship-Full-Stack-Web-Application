@@ -28,11 +28,24 @@
             <time>{{ message.created_at }}</time>
           </div>
           <p>{{ message.body }}</p>
-          {% if message.sender_net_id == current_user.net_id and message.email_status == 'failed' %}
-          <form method="post" action="{{ url_for('retry_message_email', application_id=conversation.application_id, message_id=message.message_id) }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            <button type="submit" class="message-retry">Retry email to student</button>
-          </form>
+          {% if message.sender_net_id == current_user.net_id %}
+          <div class="message-actions">
+            {% if message.email_status == 'pending' %}<span>Email queued</span>{% endif %}
+            {% if message.email_status == 'sending' %}<span>Sending email</span>{% endif %}
+            {% if message.email_status == 'sent' %}<span>Email sent</span>{% endif %}
+            {% if message.email_status == 'failed' %}
+            <span>Email failed</span>
+            <form method="post" action="{{ url_for('retry_message_email', application_id=conversation.application_id, message_id=message.message_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="message-retry">Retry email</button>
+            </form>
+            {% endif %}
+            <form method="post" action="{{ url_for('delete_message', application_id=conversation.application_id, message_id=message.message_id) }}"
+                  onsubmit="return confirm('Delete this message from the conversation? Any email already sent cannot be recalled.');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="message-delete">Delete</button>
+            </form>
+          </div>
           {% endif %}
         </article>
         {% else %}

@@ -1,4 +1,4 @@
-from sqlite3 import connect, Row
+from sqlite3 import connect, Row, OperationalError
 from contextlib import closing
 import json
 import time
@@ -22,6 +22,7 @@ def _ensure_message_table(conn):
             created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
             email_status TEXT NOT NULL DEFAULT 'pending'
                 CHECK (email_status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+            email_claimed_at INTEGER,
             FOREIGN KEY (application_id) REFERENCES applications(application_id) ON DELETE CASCADE,
             FOREIGN KEY (sender_net_id) REFERENCES users(net_id),
             FOREIGN KEY (recipient_net_id) REFERENCES users(net_id)
@@ -29,6 +30,14 @@ def _ensure_message_table(conn):
     ''')
     conn.execute('''CREATE INDEX IF NOT EXISTS idx_application_messages_thread
                     ON application_messages(application_id, message_id)''')
+    if not any(row[1] == 'email_claimed_at'
+               for row in conn.execute('PRAGMA table_info(application_messages)')):
+        try:
+            conn.execute('ALTER TABLE application_messages ADD COLUMN email_claimed_at INTEGER')
+        except OperationalError as error:
+            # Another web process may have added it after our PRAGMA check.
+            if 'duplicate column name' not in str(error):
+                raise
 
 
 def _message_connection():
@@ -138,15 +147,75 @@ def claim_message_email(message_id, sender_net_id):
         ''', (message_id, sender_net_id)).fetchone()
         if row is None or row['email_status'] not in ('pending', 'failed'):
             return None
-        conn.execute("UPDATE application_messages SET email_status = 'sending' WHERE message_id = ?", (message_id,))
+        conn.execute('''UPDATE application_messages
+                        SET email_status = 'sending', email_claimed_at = ?
+                        WHERE message_id = ?''', (int(time.time()), message_id))
         conn.commit()
         return dict(row)
+
+
+def claim_next_message_email():
+    """Atomically claim a queued student email, including an expired worker lease."""
+    now = int(time.time())
+    with closing(_message_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('''
+            SELECT m.message_id, m.body, recipient.email AS recipient_email,
+                   sender.first_name AS sender_name, f.name AS fellowship_name
+            FROM application_messages m
+            JOIN applications a ON a.application_id = m.application_id
+            JOIN fellowships f ON f.fellowship_id = a.fellowship_id
+            JOIN users recipient ON recipient.net_id = m.recipient_net_id
+            JOIN users sender ON sender.net_id = m.sender_net_id
+            WHERE recipient.role = 'student'
+              AND (m.email_status = 'pending'
+                   OR (m.email_status = 'sending' AND
+                       (m.email_claimed_at IS NULL OR m.email_claimed_at < ?)))
+            ORDER BY m.message_id LIMIT 1
+        ''', (now - 120,)).fetchone()
+        if row is None:
+            return None
+        conn.execute('''UPDATE application_messages
+                        SET email_status = 'sending', email_claimed_at = ?
+                        WHERE message_id = ?''', (now, row['message_id']))
+        conn.commit()
+        return dict(row)
+
+
+def message_exists(message_id):
+    with closing(_message_connection()) as conn:
+        return conn.execute('SELECT 1 FROM application_messages WHERE message_id = ?',
+                            (message_id,)).fetchone() is not None
+
+
+def queue_message_email_retry(application_id, message_id, sender_net_id):
+    """Requeue only a failed email for a message owned by this sender."""
+    with closing(_message_connection()) as conn:
+        cursor = conn.execute('''
+            UPDATE application_messages
+            SET email_status = 'pending', email_claimed_at = NULL
+            WHERE application_id = ? AND message_id = ? AND sender_net_id = ?
+              AND email_status = 'failed'
+        ''', (application_id, message_id, sender_net_id))
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+def delete_application_message(application_id, message_id, sender_net_id):
+    """Remove one message only when its sender requests deletion."""
+    with closing(_message_connection()) as conn:
+        cursor = conn.execute('''
+            DELETE FROM application_messages
+            WHERE application_id = ? AND message_id = ? AND sender_net_id = ?
+        ''', (application_id, message_id, sender_net_id))
+        conn.commit()
+        return cursor.rowcount == 1
 
 
 def finish_message_email(message_id, sent):
     with closing(_message_connection()) as conn:
         conn.execute('''
-            UPDATE application_messages SET email_status = ?
+            UPDATE application_messages SET email_status = ?, email_claimed_at = NULL
             WHERE message_id = ? AND email_status = 'sending'
         ''', ('sent' if sent else 'failed', message_id))
         conn.commit()

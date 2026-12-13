@@ -81,7 +81,7 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | `APP_SECRET_KEY` | Yes | Signs Flask sessions and security tokens |
 | `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
 | `GEMINI_MODEL` | No | Overrides the Gemini model used by the LangChain résumé pipeline |
-| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, and password-reset email |
+| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, password-reset, and queued student message email |
 | `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
 ## Pull request AI summaries
@@ -107,7 +107,7 @@ and Gemini to perform simple read-only tasks on LabsAtYale, such as searching
 for fellowships or summarizing labs. Setup and examples are in
 `browser_assistant/README.md`.
 
-### With Docker (both services)
+### With Docker
 
 ```
 docker compose up --build
@@ -115,6 +115,7 @@ docker compose up --build
 
 - Web app: http://localhost:8080
 - Analytics dashboard: http://localhost:8000
+- Message mailer: background service that delivers faculty messages to students by email
 
 ### Without Docker
 
@@ -126,6 +127,9 @@ python -m analytics.app
 
 # terminal 2 — web app (run from the repo root)
 ANALYTICS_URL=http://localhost:8000 python web/runserver.py 8080
+
+# terminal 3 — queued message emails (run from the repo root)
+python web/message_mailer.py
 ```
 
 ## Using the site

@@ -88,6 +88,7 @@ CREATE TABLE IF NOT EXISTS application_messages (
     created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
     email_status TEXT NOT NULL DEFAULT 'pending'
         CHECK (email_status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+    email_claimed_at INTEGER,
     FOREIGN KEY (application_id) REFERENCES applications(application_id) ON DELETE CASCADE,
     FOREIGN KEY (sender_net_id) REFERENCES users(net_id),
     FOREIGN KEY (recipient_net_id) REFERENCES users(net_id)
