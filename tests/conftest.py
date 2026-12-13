@@ -1,3 +1,6 @@
+import os
+os.environ.setdefault('ALLOW_SQLITE_TESTS', '1')
+
 import pytest
 from fellowship import app as flask_app
 

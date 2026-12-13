@@ -28,9 +28,6 @@ spec:
         - name: web
           image: labsatyale-web:v2
           imagePullPolicy: Never
-          workingDir: /data
-          command: ["gunicorn", "--pythonpath", "/app", "--workers", "2",
-                    "--bind", "0.0.0.0:8080", "fellowship:app"]
           ports:
             - containerPort: 8080
           env:
@@ -38,21 +35,21 @@ spec:
               value: v2
             - name: ANALYTICS_URL
               value: http://analytics:8000
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: labsatyale-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://labsatyale:$(POSTGRES_PASSWORD)@postgres:5432/labsatyale
           envFrom:
             - secretRef:
                 name: labsatyale-secrets
-          volumeMounts:
-            - name: data
-              mountPath: /data
           readinessProbe:
             httpGet:
               path: /labs
               port: 8080
             periodSeconds: 10
-      volumes:
-        - name: data
-          persistentVolumeClaim:
-            claimName: web-data
 ---
 apiVersion: v1
 kind: Service

@@ -14,6 +14,21 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
 
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_USER: labsatyale
+          POSTGRES_PASSWORD: github-actions-test-password
+          POSTGRES_DB: labsatyale_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U labsatyale -d labsatyale_test"
+          --health-interval 5s
+          --health-timeout 3s
+          --health-retries 20
+
     env:
       APP_SECRET_KEY: github-actions-test-key
       GEMINI_API_KEY: github-actions-test-key
@@ -43,3 +58,20 @@ jobs:
           --cov=analytics
           --cov-report=term-missing
           --cov-fail-under=40
+
+      - name: Create analytics test database
+        env:
+          POSTGRES_TEST_URL: postgresql://labsatyale:github-actions-test-password@localhost:5432/labsatyale_test
+        run: |
+          python - <<'PY'
+          import os
+          import psycopg
+          with psycopg.connect(os.environ['POSTGRES_TEST_URL'], autocommit=True) as conn:
+              conn.execute('CREATE DATABASE labsatyale_analytics_test')
+          PY
+
+      - name: Run PostgreSQL integration test
+        env:
+          POSTGRES_TEST_URL: postgresql://labsatyale:github-actions-test-password@localhost:5432/labsatyale_test
+          POSTGRES_TEST_ANALYTICS_URL: postgresql://labsatyale:github-actions-test-password@localhost:5432/labsatyale_analytics_test
+        run: python -m pytest -q tests/test_postgres_integration.py

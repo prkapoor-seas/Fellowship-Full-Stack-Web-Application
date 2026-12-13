@@ -28,12 +28,14 @@ to them, and helping faculty review and decide on student applications.
 
 ## Architecture
 
-The backend runs as two independent services that communicate only over HTTP.
+The web and analytics services communicate over HTTP and use separate databases
+on the same PostgreSQL server.
 
 | Folder | Service | Port | Owns |
 | ------ | ------- | ---- | ---- |
-| `web/` | Main Flask application (pages, auth, applications, decisions) | 8080 | `labsatyale.sqlite` |
-| `analytics/` | A/B variant assignment, event store, metrics API | 8000 | `ab_events.sqlite`, `ab_tests.json` |
+| `web/` | Main Flask application (pages, auth, applications, decisions) | 8080 | `labsatyale` PostgreSQL database |
+| `analytics/` | A/B variant assignment, event store, metrics API | 8000 | `labsatyale_analytics` PostgreSQL database, `ab_tests.json` |
+| `postgres/` | PostgreSQL schema and initialization | 5432 (localhost only) | Persistent Compose volume |
 | `browser_assistant/` | Read-only Playwright + Browser Use + Gemini assistant | CLI | Public website pages |
 
 The web app never imports the analytics code — it calls the analytics service
@@ -52,13 +54,15 @@ defaults) if the service is unavailable.
 ├── analytics/               analytics service
 │   ├── app.py               HTTP API + dashboard
 │   ├── assign.py            stateless variant assignment
-│   ├── store.py             SQLite event store + metrics
+│   ├── store.py             PostgreSQL event store + metrics
 │   ├── ab_tests.json  schema.sql
 │   ├── requirements.txt  Dockerfile  README.md
 ├── browser_assistant/       read-only AI browser agent
 │   ├── assistant.py         Playwright check + Browser Use agent
 │   ├── requirements.txt  README.md
 ├── tests/
+├── postgres/                PostgreSQL schemas and init scripts
+├── scripts/                 SQLite-to-PostgreSQL migration
 ├── docker-compose.yml
 ├── pytest.ini
 └── .env.example
@@ -79,6 +83,7 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | Key | Required | Purpose |
 | --- | --- | --- |
 | `APP_SECRET_KEY` | Yes | Signs Flask sessions and security tokens |
+| `POSTGRES_PASSWORD` | Yes | Password for the PostgreSQL server and both service databases |
 | `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
 | `GEMINI_MODEL` | No | Overrides the Gemini model used by the LangChain résumé pipeline |
 | `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, password-reset, and queued student message email |
@@ -116,11 +121,43 @@ docker compose up --build
 - Web app: http://localhost:8080
 - Analytics dashboard: http://localhost:8000
 - Message mailer: background service that delivers faculty messages to students by email
+- PostgreSQL: `localhost:5432`, with data in the `postgres-data` volume
+
+### Migrating an existing Docker Compose installation
+
+Keep your original SQLite files and analytics volume as backups. The migration
+script refuses to overwrite a nonempty PostgreSQL table, copies all web and
+analytics tables, checks each row's contents (including résumé bytes), and
+resets identity sequences. It archives historical saved-fellowship rows whose
+student records no longer exist in `legacy_orphaned_saved_fellowships`, while
+the active saved table keeps its PostgreSQL foreign key.
+
+```bash
+docker compose up -d postgres
+docker compose stop web message-mailer analytics
+
+# Snapshot the web SQLite file and the stopped analytics volume.
+python -c "import sqlite3; s=sqlite3.connect('file:labsatyale.sqlite?mode=ro',uri=True); t=sqlite3.connect('/tmp/labsatyale-web.sqlite'); s.backup(t); t.close(); s.close()"
+docker run --rm -v labsatyale_analytics-data:/data -v /tmp:/out python:3.12-slim \
+  python -c "import sqlite3; s=sqlite3.connect('file:/data/ab_events.sqlite?mode=ro',uri=True); t=sqlite3.connect('/out/labsatyale-analytics.sqlite'); s.backup(t); t.close(); s.close()"
+
+python scripts/migrate_sqlite_to_postgres.py \
+  --web-sqlite /tmp/labsatyale-web.sqlite \
+  --analytics-sqlite /tmp/labsatyale-analytics.sqlite
+docker compose up -d --build web analytics message-mailer
+```
+
+Make sure `.env` contains `POSTGRES_PASSWORD` before starting PostgreSQL.
+Keep the SQLite snapshots until you have verified accounts, applications,
+messages, résumé downloads, and the analytics dashboard. The old SQLite files
+are never deleted by this procedure.
 
 ### Without Docker
 
 ```
 pip install -r web/requirements.txt -r analytics/requirements.txt
+
+# set DATABASE_URL and ANALYTICS_DATABASE_URL to the two PostgreSQL databases
 
 # terminal 1 — analytics service (run from the repo root)
 python -m analytics.app

@@ -1,4 +1,5 @@
-from sqlite3 import connect, Row, OperationalError
+from sqlite3 import Row, OperationalError
+from db_connection import connect, is_postgres
 from contextlib import closing
 import json
 import time
@@ -12,6 +13,8 @@ _DATABASE_URL = 'labsatyale.sqlite'
 
 def _ensure_message_table(conn):
     """Apply the messaging migration to databases created before this feature."""
+    if is_postgres(conn):
+        return
     conn.execute('''
         CREATE TABLE IF NOT EXISTS application_messages (
             message_id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -43,12 +46,13 @@ def _ensure_message_table(conn):
 def _message_connection():
     conn = connect(_DATABASE_URL, timeout=10.0)
     conn.row_factory = Row
-    conn.execute('PRAGMA foreign_keys = ON')
+    if not is_postgres(conn):
+        conn.execute('PRAGMA foreign_keys = ON')
     _ensure_message_table(conn)
     return conn
 
 
-def _conversation(conn, application_id, user_net_id):
+def _conversation(conn, application_id, user_net_id, lock=False):
     row = conn.execute('''
         SELECT a.application_id, a.status, a.student_net_id,
                l.faculty_net_id, f.name AS fellowship_name, l.lab_name,
@@ -61,7 +65,8 @@ def _conversation(conn, application_id, user_net_id):
         JOIN users faculty ON faculty.net_id = l.faculty_net_id
         WHERE a.application_id = ?
           AND (a.student_net_id = ? OR l.faculty_net_id = ?)
-    ''', (application_id, user_net_id, user_net_id)).fetchone()
+    ''' + (' FOR UPDATE OF a' if lock and is_postgres(conn) else ''),
+    (application_id, user_net_id, user_net_id)).fetchone()
     return dict(row) if row else None
 
 
@@ -110,7 +115,7 @@ def create_application_message(application_id, sender_net_id, body):
         raise ValueError('Message must contain 1 to 5000 characters.')
     with closing(_message_connection()) as conn:
         conn.execute('BEGIN IMMEDIATE')
-        conversation = _conversation(conn, application_id, sender_net_id)
+        conversation = _conversation(conn, application_id, sender_net_id, lock=True)
         if conversation is None:
             return None
         if conversation['status'] == 'rejected':
@@ -123,10 +128,11 @@ def create_application_message(application_id, sender_net_id, body):
         cursor = conn.execute('''
             INSERT INTO application_messages
                 (application_id, sender_net_id, recipient_net_id, body, email_status)
-            VALUES (?, ?, ?, ?, ?)
+            VALUES (?, ?, ?, ?, ?) RETURNING message_id
         ''', (application_id, sender_net_id, recipient_net_id, body, email_status))
+        message_id = cursor.fetchone()['message_id']
         conn.commit()
-        return cursor.lastrowid
+        return message_id
 
 
 def claim_message_email(message_id, sender_net_id):
@@ -144,7 +150,8 @@ def claim_message_email(message_id, sender_net_id):
             JOIN users sender ON sender.net_id = m.sender_net_id
             WHERE m.message_id = ? AND m.sender_net_id = ?
               AND recipient.role = 'student'
-        ''', (message_id, sender_net_id)).fetchone()
+        ''' + (' FOR UPDATE OF m' if is_postgres(conn) else ''),
+        (message_id, sender_net_id)).fetchone()
         if row is None or row['email_status'] not in ('pending', 'failed'):
             return None
         conn.execute('''UPDATE application_messages
@@ -172,7 +179,8 @@ def claim_next_message_email():
                    OR (m.email_status = 'sending' AND
                        (m.email_claimed_at IS NULL OR m.email_claimed_at < ?)))
             ORDER BY m.message_id LIMIT 1
-        ''', (now - 120,)).fetchone()
+        ''' + (' FOR UPDATE OF m SKIP LOCKED' if is_postgres(conn) else ''),
+        (now - 120,)).fetchone()
         if row is None:
             return None
         conn.execute('''UPDATE application_messages
@@ -223,6 +231,8 @@ def finish_message_email(message_id, sent):
 
 def _ensure_ai_usage_tables(conn):
     """Create cache and rate-limit storage for existing and fresh databases."""
+    if is_postgres(conn):
+        return
     conn.executescript('''
         CREATE TABLE IF NOT EXISTS ai_result_cache (
             cache_key TEXT PRIMARY KEY,
@@ -297,6 +307,9 @@ def consume_ai_rate_limit(user_net_id, operation, limit, window_seconds):
     with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
         _ensure_ai_usage_tables(conn)
         conn.execute('BEGIN IMMEDIATE')
+        if is_postgres(conn):
+            conn.execute('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?))',
+                         (user_net_id, operation))
         conn.execute(
             'DELETE FROM ai_rate_events WHERE created_at <= ?', (cutoff,)
         )
@@ -373,7 +386,7 @@ def mark_description_preference(comparison_id, faculty_net_id, preferred):
 """
 Database access module for Labs at Yale.
 
-This module provides helper functions to retrieve data from the `labsatyale.sqlite`
+This module provides helper functions to retrieve data from PostgreSQL
 database. It includes functions for fetching faculty, lab, and fellowship information,
 optionally filtered by a search query.
 
@@ -1063,7 +1076,8 @@ def get_saved_fellowships(student_net_id):
                 fellowships.description,
                 fellowships.deadline,
                 fellowships.stipend,
-                Labs.website
+                Labs.website,
+                saved_fellowships.saved_at
             ORDER BY saved_fellowships.saved_at DESC
         '''
         cur.execute(query, (student_net_id,))

@@ -1,150 +1,82 @@
 # Deploying LabsAtYale on Minikube
 
-Two services (`web`, `analytics`) run as separate Deployments. The NGINX Ingress
-controller routes `labsatyale.local` to the stable web release and diverts a
-configurable share of requests to a canary release.
+The web, analytics, and mailer services use PostgreSQL. NGINX Ingress sends
+`labsatyale.local` to the stable web service, with an optional weighted canary.
+Stable and canary replicas share the same PostgreSQL database.
 
-```
-                  ┌──────────────── Ingress (nginx) ────────────────┐
-labsatyale.local ─┤  web         → Service web-stable → v1 pods (2) │
-                  │  web-canary  → Service web-canary → v2 pod  (1) │  canary-weight %
-                  └─────────────────────────┬───────────────────────┘
-                                            │ http://analytics:8000
-                                  Service analytics → analytics pod
-```
-
-| File | Contents |
-| ---- | -------- |
-| `analytics.yaml` | analytics PVC, Deployment, Service |
-| `web-stable.yaml` | shared SQLite PVC, stable Deployment (seeds the DB on first boot), Service |
-| `message-mailer.yaml` | one worker that delivers queued student message emails |
-| `ingress.yaml` | primary Ingress → `web-stable` |
-| `canary/web-canary.yaml` | canary Deployment, Service, and weighted canary Ingress |
-
-Every web response carries an `X-App-Version` header (`v1`, `v2`, …) so you can
-see which release served it.
-
-## 1. One-time setup
+## Setup
 
 ```bash
-brew install minikube
 minikube start --driver=docker
 minikube addons enable ingress
-```
-
-## 2. Build the images inside Minikube
-
-Run these from the repo root. Building inside Minikube means no registry is
-needed, which is why the manifests use `imagePullPolicy: Never`.
-
-```bash
 minikube image build -t labsatyale-web:v1 web/
 minikube image build -t labsatyale-analytics:v1 analytics/
 ```
 
-## 3. Create the secret from `.env`
+Add `POSTGRES_PASSWORD` and `APP_SECRET_KEY` to `.env`. Create the Secret and the
+schema ConfigMap before applying the Deployment. The PostgreSQL init script
+creates both service databases on a new volume.
 
 ```bash
 kubectl create secret generic labsatyale-secrets --from-env-file=.env
-```
-
-## 4. Deploy the stable release
-
-```bash
+kubectl create configmap postgres-schema \
+  --from-file=k8s-init.sql=postgres/k8s-init.sql \
+  --from-file=web.sql=postgres/schemas/web.sql \
+  --from-file=analytics.sql=postgres/schemas/analytics.sql
 kubectl apply -f k8s/
-kubectl get pods -w        # wait until every pod is 1/1 Running, then Ctrl-C
+kubectl rollout status deployment/postgres
+kubectl rollout status deployment/analytics
+kubectl rollout status deployment/web-stable
 ```
 
-On first boot the `seed-db` init container creates `labsatyale.sqlite` from
-`schema.sql` and `mock.sql`. To use the repo's real `labsatyale.sqlite` instead,
-copy it into the shared volume once:
+PostgreSQL data is held in the `postgres-data` PVC. Keep that PVC when changing
+web or analytics images. The web application requires PostgreSQL; the old
+`web-data` and `analytics-data` SQLite PVCs are not mounted by these manifests.
+
+## Transfer existing SQLite data to Minikube
+
+For an existing deployment, stop the web, analytics, mailer, and canary writers,
+then take SQLite backups. Run the migration script against the empty PostgreSQL
+databases through a local port forward. Use the same `POSTGRES_PASSWORD` in the
+local `.env` that was loaded into the Kubernetes Secret.
 
 ```bash
-POD=$(kubectl get pod -l app=web,track=stable -o jsonpath='{.items[0].metadata.name}')
-kubectl cp labsatyale.sqlite "$POD":/data/labsatyale.sqlite
+kubectl scale deployment/web-stable deployment/analytics deployment/message-mailer --replicas=0
+kubectl scale deployment/web-canary --replicas=0  # if the canary exists
+kubectl port-forward svc/postgres 5433:5432
 ```
 
-## 5. Open the site
+In another terminal, run `scripts/migrate_sqlite_to_postgres.py` with the two
+SQLite backup paths and `--port 5433`. The script verifies every copied row and
+refuses a nonempty destination. After it finishes, scale the Deployments back
+up (stable 2, analytics 1, mailer 1). Keep the SQLite backups until you have
+checked the site and analytics dashboard.
 
-With the docker driver on macOS, the ingress is reachable only through a tunnel.
-Leave this running in its own terminal; it may ask for your password:
+## Open the site
 
-```bash
-minikube tunnel
-```
+With the Docker driver on macOS, run `minikube tunnel` in a terminal, and map
+`labsatyale.local` to `127.0.0.1` in `/etc/hosts`. Open
+`http://labsatyale.local`. To inspect analytics, run
+`kubectl port-forward svc/analytics 8000:8000` and open
+`http://localhost:8000`.
 
-Map the hostname to localhost once:
-
-```bash
-echo "127.0.0.1 labsatyale.local" | sudo tee -a /etc/hosts
-```
-
-Then browse to http://labsatyale.local. To see the analytics dashboard:
-
-```bash
-kubectl port-forward svc/analytics 8000:8000     # http://localhost:8000
-```
-
-## 6. Release a canary
-
-Make your code change, then build it as a new version and deploy it beside v1:
+## Canary release
 
 ```bash
 minikube image build -t labsatyale-web:v2 web/
 kubectl apply -f k8s/canary/
+kubectl annotate ingress web-canary --overwrite nginx.ingress.kubernetes.io/canary-weight=10
 ```
 
-About 10% of requests now go to v2. Check the split:
+Each web response has an `X-App-Version` header. To promote the canary:
 
 ```bash
-for i in $(seq 100); do curl -s -o /dev/null -D - http://labsatyale.local/labs | grep -i x-app-version; done | sort | uniq -c
-```
-
-Change the share at any time (0–100):
-
-```bash
-kubectl annotate ingress web-canary --overwrite nginx.ingress.kubernetes.io/canary-weight=50
-```
-
-Both releases share the same database and `APP_SECRET_KEY`, so users stay logged
-in and see the same data whichever version serves them.
-The mail worker reads that same database. When promoting a new web image, also
-update the `message-mailer` and `wait-for-web-db` images in `message-mailer.yaml`
-and apply that manifest.
-
-## 7. Promote or roll back
-
-**Roll back.** Remove the canary; all traffic returns to v1:
-
-```bash
-kubectl delete -f k8s/canary/
-```
-
-**Promote.** Move stable to v2, then remove the canary:
-
-```bash
-kubectl set image deployment/web-stable web=labsatyale-web:v2 seed-db=labsatyale-web:v2
+kubectl set image deployment/web-stable web=labsatyale-web:v2
 kubectl set env deployment/web-stable -c web APP_VERSION=v2
 kubectl rollout status deployment/web-stable
 kubectl delete -f k8s/canary/
 ```
 
-Then update `web-stable.yaml` to `v2` (and the canary file to `v3`) so the files
-match what's running for the next cycle.
-
-## Useful commands
-
-```bash
-kubectl get pods,svc,ingress
-kubectl logs -l app=web,track=canary
-minikube dashboard            # web UI for the cluster
-minikube stop                 # pause; data on the volumes is kept
-minikube delete               # wipe the cluster, including both databases
-```
-
-## Why SQLite is OK here
-
-Minikube runs a single node, so every web pod, stable and canary, mounts the same
-`ReadWriteOnce` volume and opens the same file, and SQLite's file locks work. A
-multi-node cluster would break this: pods on other nodes couldn't share the file,
-and the fix would be moving to a database server such as Postgres.
+Update the manifest image tags after promotion. The mailer image should be
+updated alongside the web image. To roll back before promotion, delete the
+canary manifest; stable and canary use the same database.
