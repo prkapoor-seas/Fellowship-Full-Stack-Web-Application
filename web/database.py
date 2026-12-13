@@ -1,4 +1,4 @@
-from sqlite3 import connect
+from sqlite3 import connect, Row, OperationalError
 from contextlib import closing
 import json
 import time
@@ -8,6 +8,217 @@ from werkzeug.security import check_password_hash, generate_password_hash
 from Users import Faculty, Labs, Fellowship, AuthUser, Application, Applicant
 
 _DATABASE_URL = 'labsatyale.sqlite'
+
+
+def _ensure_message_table(conn):
+    """Apply the messaging migration to databases created before this feature."""
+    conn.execute('''
+        CREATE TABLE IF NOT EXISTS application_messages (
+            message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            application_id INTEGER NOT NULL,
+            sender_net_id TEXT NOT NULL,
+            recipient_net_id TEXT NOT NULL,
+            body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 5000),
+            created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+            email_status TEXT NOT NULL DEFAULT 'pending'
+                CHECK (email_status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+            email_claimed_at INTEGER,
+            FOREIGN KEY (application_id) REFERENCES applications(application_id) ON DELETE CASCADE,
+            FOREIGN KEY (sender_net_id) REFERENCES users(net_id),
+            FOREIGN KEY (recipient_net_id) REFERENCES users(net_id)
+        )
+    ''')
+    conn.execute('''CREATE INDEX IF NOT EXISTS idx_application_messages_thread
+                    ON application_messages(application_id, message_id)''')
+    if not any(row[1] == 'email_claimed_at'
+               for row in conn.execute('PRAGMA table_info(application_messages)')):
+        try:
+            conn.execute('ALTER TABLE application_messages ADD COLUMN email_claimed_at INTEGER')
+        except OperationalError as error:
+            # Another web process may have added it after our PRAGMA check.
+            if 'duplicate column name' not in str(error):
+                raise
+
+
+def _message_connection():
+    conn = connect(_DATABASE_URL, timeout=10.0)
+    conn.row_factory = Row
+    conn.execute('PRAGMA foreign_keys = ON')
+    _ensure_message_table(conn)
+    return conn
+
+
+def _conversation(conn, application_id, user_net_id):
+    row = conn.execute('''
+        SELECT a.application_id, a.status, a.student_net_id,
+               l.faculty_net_id, f.name AS fellowship_name, l.lab_name,
+               student.first_name || ' ' || student.last_name AS student_name,
+               faculty.first_name || ' ' || faculty.last_name AS faculty_name
+        FROM applications a
+        JOIN fellowships f ON f.fellowship_id = a.fellowship_id
+        JOIN labs l ON l.lab_num = f.lab_num
+        JOIN users student ON student.net_id = a.student_net_id
+        JOIN users faculty ON faculty.net_id = l.faculty_net_id
+        WHERE a.application_id = ?
+          AND (a.student_net_id = ? OR l.faculty_net_id = ?)
+    ''', (application_id, user_net_id, user_net_id)).fetchone()
+    return dict(row) if row else None
+
+
+def get_application_conversation(application_id, user_net_id):
+    """Return a participant's conversation and its messages, or None."""
+    with closing(_message_connection()) as conn:
+        conversation = _conversation(conn, application_id, user_net_id)
+        if conversation is None:
+            return None
+        rows = conn.execute('''
+            SELECT message_id, sender_net_id, recipient_net_id, body,
+                   created_at, email_status
+            FROM application_messages
+            WHERE application_id = ? ORDER BY message_id
+        ''', (application_id,)).fetchall()
+        conversation['messages'] = [dict(row) for row in rows]
+        return conversation
+
+
+def get_message_inbox(user_net_id):
+    """List only applications in which the current user participates."""
+    with closing(_message_connection()) as conn:
+        rows = conn.execute('''
+            SELECT a.application_id, a.status, f.name AS fellowship_name,
+                   CASE WHEN a.student_net_id = ?
+                     THEN faculty.first_name || ' ' || faculty.last_name
+                     ELSE student.first_name || ' ' || student.last_name
+                   END AS other_name,
+                   (SELECT MAX(message_id) FROM application_messages m
+                    WHERE m.application_id = a.application_id) AS last_message_id
+            FROM applications a
+            JOIN fellowships f ON f.fellowship_id = a.fellowship_id
+            JOIN labs l ON l.lab_num = f.lab_num
+            JOIN users student ON student.net_id = a.student_net_id
+            JOIN users faculty ON faculty.net_id = l.faculty_net_id
+            WHERE a.student_net_id = ? OR l.faculty_net_id = ?
+            ORDER BY last_message_id DESC, a.application_id DESC
+        ''', (user_net_id, user_net_id, user_net_id)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def create_application_message(application_id, sender_net_id, body):
+    """Insert only while the application is open; lock serializes with a decision."""
+    body = body.strip()
+    if not body or len(body) > 5000:
+        raise ValueError('Message must contain 1 to 5000 characters.')
+    with closing(_message_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conversation = _conversation(conn, application_id, sender_net_id)
+        if conversation is None:
+            return None
+        if conversation['status'] == 'rejected':
+            return False
+        recipient_net_id = (conversation['faculty_net_id']
+                            if sender_net_id == conversation['student_net_id']
+                            else conversation['student_net_id'])
+        email_status = ('skipped' if recipient_net_id == conversation['faculty_net_id']
+                        else 'pending')
+        cursor = conn.execute('''
+            INSERT INTO application_messages
+                (application_id, sender_net_id, recipient_net_id, body, email_status)
+            VALUES (?, ?, ?, ?, ?)
+        ''', (application_id, sender_net_id, recipient_net_id, body, email_status))
+        conn.commit()
+        return cursor.lastrowid
+
+
+def claim_message_email(message_id, sender_net_id):
+    """Claim one unsent email and return its server-derived recipient details."""
+    with closing(_message_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('''
+            SELECT m.message_id, m.body, m.email_status,
+                   recipient.email AS recipient_email,
+                   sender.first_name AS sender_name, f.name AS fellowship_name
+            FROM application_messages m
+            JOIN applications a ON a.application_id = m.application_id
+            JOIN fellowships f ON f.fellowship_id = a.fellowship_id
+            JOIN users recipient ON recipient.net_id = m.recipient_net_id
+            JOIN users sender ON sender.net_id = m.sender_net_id
+            WHERE m.message_id = ? AND m.sender_net_id = ?
+              AND recipient.role = 'student'
+        ''', (message_id, sender_net_id)).fetchone()
+        if row is None or row['email_status'] not in ('pending', 'failed'):
+            return None
+        conn.execute('''UPDATE application_messages
+                        SET email_status = 'sending', email_claimed_at = ?
+                        WHERE message_id = ?''', (int(time.time()), message_id))
+        conn.commit()
+        return dict(row)
+
+
+def claim_next_message_email():
+    """Atomically claim a queued student email, including an expired worker lease."""
+    now = int(time.time())
+    with closing(_message_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('''
+            SELECT m.message_id, m.body, recipient.email AS recipient_email,
+                   sender.first_name AS sender_name, f.name AS fellowship_name
+            FROM application_messages m
+            JOIN applications a ON a.application_id = m.application_id
+            JOIN fellowships f ON f.fellowship_id = a.fellowship_id
+            JOIN users recipient ON recipient.net_id = m.recipient_net_id
+            JOIN users sender ON sender.net_id = m.sender_net_id
+            WHERE recipient.role = 'student'
+              AND (m.email_status = 'pending'
+                   OR (m.email_status = 'sending' AND
+                       (m.email_claimed_at IS NULL OR m.email_claimed_at < ?)))
+            ORDER BY m.message_id LIMIT 1
+        ''', (now - 120,)).fetchone()
+        if row is None:
+            return None
+        conn.execute('''UPDATE application_messages
+                        SET email_status = 'sending', email_claimed_at = ?
+                        WHERE message_id = ?''', (now, row['message_id']))
+        conn.commit()
+        return dict(row)
+
+
+def message_exists(message_id):
+    with closing(_message_connection()) as conn:
+        return conn.execute('SELECT 1 FROM application_messages WHERE message_id = ?',
+                            (message_id,)).fetchone() is not None
+
+
+def queue_message_email_retry(application_id, message_id, sender_net_id):
+    """Requeue only a failed email for a message owned by this sender."""
+    with closing(_message_connection()) as conn:
+        cursor = conn.execute('''
+            UPDATE application_messages
+            SET email_status = 'pending', email_claimed_at = NULL
+            WHERE application_id = ? AND message_id = ? AND sender_net_id = ?
+              AND email_status = 'failed'
+        ''', (application_id, message_id, sender_net_id))
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+def delete_application_message(application_id, message_id, sender_net_id):
+    """Remove one message only when its sender requests deletion."""
+    with closing(_message_connection()) as conn:
+        cursor = conn.execute('''
+            DELETE FROM application_messages
+            WHERE application_id = ? AND message_id = ? AND sender_net_id = ?
+        ''', (application_id, message_id, sender_net_id))
+        conn.commit()
+        return cursor.rowcount == 1
+
+
+def finish_message_email(message_id, sent):
+    with closing(_message_connection()) as conn:
+        conn.execute('''
+            UPDATE application_messages SET email_status = ?, email_claimed_at = NULL
+            WHERE message_id = ? AND email_status = 'sending'
+        ''', ('sent' if sent else 'failed', message_id))
+        conn.commit()
 
 
 def _ensure_ai_usage_tables(conn):

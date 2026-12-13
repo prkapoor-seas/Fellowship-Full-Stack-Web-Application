@@ -1,0 +1,53 @@
+# One mail worker shares the web SQLite volume and sends queued student emails.
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: message-mailer
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: message-mailer
+  template:
+    metadata:
+      labels:
+        app: message-mailer
+    spec:
+      initContainers:
+        - name: wait-for-web-db
+          image: labsatyale-web:v1
+          imagePullPolicy: Never
+          command:
+            - python
+            - -c
+            - |
+              import os, sqlite3, time
+              path = '/data/labsatyale.sqlite'
+              while True:
+                  if os.path.exists(path):
+                      try:
+                          with sqlite3.connect(path, timeout=5) as conn:
+                              if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='applications'").fetchone():
+                                  break
+                      except sqlite3.Error:
+                          pass
+                  time.sleep(1)
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      containers:
+        - name: message-mailer
+          image: labsatyale-web:v1
+          imagePullPolicy: Never
+          workingDir: /data
+          command: ["python", "-u", "/app/message_mailer.py"]
+          envFrom:
+            - secretRef:
+                name: labsatyale-secrets
+          volumeMounts:
+            - name: data
+              mountPath: /data
+      volumes:
+        - name: data
+          persistentVolumeClaim:
+            claimName: web-data

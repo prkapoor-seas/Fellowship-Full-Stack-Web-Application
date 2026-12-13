@@ -17,6 +17,7 @@ labsatyale.local ─┤  web         → Service web-stable → v1 pods (2) │
 | ---- | -------- |
 | `analytics.yaml` | analytics PVC, Deployment, Service |
 | `web-stable.yaml` | shared SQLite PVC, stable Deployment (seeds the DB on first boot), Service |
+| `message-mailer.yaml` | one worker that delivers queued student message emails |
 | `ingress.yaml` | primary Ingress → `web-stable` |
 | `canary/web-canary.yaml` | canary Deployment, Service, and weighted canary Ingress |
 
@@ -107,6 +108,9 @@ kubectl annotate ingress web-canary --overwrite nginx.ingress.kubernetes.io/cana
 
 Both releases share the same database and `APP_SECRET_KEY`, so users stay logged
 in and see the same data whichever version serves them.
+The mail worker reads that same database. When promoting a new web image, also
+update the `message-mailer` and `wait-for-web-db` images in `message-mailer.yaml`
+and apply that manifest.
 
 ## 7. Promote or roll back
 

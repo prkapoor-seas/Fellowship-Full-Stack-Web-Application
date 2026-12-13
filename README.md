@@ -81,21 +81,24 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | `APP_SECRET_KEY` | Yes | Signs Flask sessions and security tokens |
 | `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
 | `GEMINI_MODEL` | No | Overrides the Gemini model used by the LangChain résumé pipeline |
-| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, and password-reset email |
+| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, password-reset, and queued student message email |
 | `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
 ## Pull request AI summaries
 
-The `PR LLM Summary` GitHub Actions workflow runs when a pull request is opened,
-updated, reopened, or marked ready for review. It sends a bounded representation
-of the PR patches to Gemini and creates or updates one summary comment on the PR.
+The `PR LLM Summary` GitHub Actions workflow runs after the `Tests` workflow
+completes for a non-draft pull request. It sends a bounded representation of
+the current PR patches to Gemini and creates or updates one summary comment.
+Runs for outdated PR commits are skipped.
 
 Add `GEMINI_API_KEY` under **Repository Settings → Secrets and variables →
 Actions → Repository secrets**. You can optionally add a repository variable
 named `GEMINI_MODEL`; otherwise the workflow uses `gemini-3.5-flash-lite`.
 
-The workflow uses `pull_request_target` so it can comment on fork-based PRs, but
-it checks out only the trusted base commit and never executes code from the PR.
+The workflow uses `workflow_run` because GitHub blocks `pull_request_target`
+by default for public repositories. It runs the summary script from the trusted
+default branch and never executes PR code with the Gemini key or write token.
+Workflow changes take effect after they are merged into the default branch.
 
 ## Browser assistant
 
@@ -104,7 +107,7 @@ and Gemini to perform simple read-only tasks on LabsAtYale, such as searching
 for fellowships or summarizing labs. Setup and examples are in
 `browser_assistant/README.md`.
 
-### With Docker (both services)
+### With Docker
 
 ```
 docker compose up --build
@@ -112,6 +115,7 @@ docker compose up --build
 
 - Web app: http://localhost:8080
 - Analytics dashboard: http://localhost:8000
+- Message mailer: background service that delivers faculty messages to students by email
 
 ### Without Docker
 
@@ -123,6 +127,9 @@ python -m analytics.app
 
 # terminal 2 — web app (run from the repo root)
 ANALYTICS_URL=http://localhost:8000 python web/runserver.py 8080
+
+# terminal 3 — queued message emails (run from the repo root)
+python web/message_mailer.py
 ```
 
 ## Using the site

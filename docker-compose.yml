@@ -40,5 +40,16 @@ services:
       analytics:
         condition: service_healthy
 
+  message-mailer:
+    build: ./web
+    command: ["python", "-u", "message_mailer.py"]
+    environment:
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?set APP_SECRET_KEY in .env}
+      SMTP_EMAIL: ${SMTP_EMAIL:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+    volumes:
+      - ./labsatyale.sqlite:/app/labsatyale.sqlite
+    restart: unless-stopped
+
 volumes:
   analytics-data:

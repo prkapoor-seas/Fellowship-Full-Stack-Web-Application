@@ -14,50 +14,7 @@
         <div class="logo">
           <a class="logotext" href="{{ url_for('index') }}">LabsAtYale</a>
         </div>
-        <nav class="navigationBar">
-          <a
-            href="{{ url_for('fellowships') }}"
-            class="{% if request.path == '/fellowships' %}active{% endif %}"
-            >Fellowships</a
-          >
-          <a
-            href="{{ url_for('labs') }}"
-            class="{% if request.path == '/labs' %}active{% endif %}"
-            >Labs</a
-          >
-          <a
-            href="{{ url_for('faculty') }}"
-            class="{% if request.path == '/faculty' %}active{% endif %}"
-            >Faculty</a
-          >
-
-          {% if current_user.is_authenticated %} {% if current_user.role ==
-          'faculty' %}
-          <a href="{{ url_for('add_fellowship') }}">Add a Fellowship</a>
-          {% endif %} {% if current_user.role == 'student' %}
-          <a
-            href="{{ url_for('applications') }}"
-            class="{% if request.path == '/applications' %}active{% endif %}"
-            >Applications</a
-          >
-          <a
-            href="{{ url_for('saved_fellowships') }}"
-            class="{% if request.path == '/saved_fellowships' %}active{% endif %}"
-            >Saved Fellowships</a
-          >
-          <a href="{{ url_for('recommendations') }}" class="{% if request.path == '/recommendations' %}active{% endif %}">Recommended for You</a>
-          {% endif %}
-
-          <a
-            href="{{ url_for('profile') }}"
-            class="{% if request.path == '/profile' %}active{% endif %}"
-            >Profile</a
-          >
-          <a href="{{ url_for('logout') }}">Logout</a>
-          {% else %}
-          <a href="{{ url_for('login') }}">Login</a>
-          {% endif %}
-        </nav>
+        {% include "_nav.html" %}
       </div>
     </header>
 
@@ -84,7 +41,7 @@
             <th>Stipend</th>
             <th>Status</th>
             <th>Applied At</th>
-            <th class="table-action-heading">Action</th>
+            <th class="table-action-heading">Actions</th>
           </tr>
         </thead>
         <tbody>
@@ -98,7 +55,10 @@
             <td class="table-nowrap">${{ app.get_stipend() }}</td>
             <td><span class="status-badge status-badge--{{ app.get_status() }}">{{ app.get_status()|title }}</span></td>
             <td class="table-nowrap">{{ app.get_formatted_applied_at() }}</td>
-            <td class="table-action-cell">
+            <td class="table-action-cell applications-table-actions">
+              <a class="btn btn--primary application-message-button" href="{{ url_for('application_messages', application_id=app.get_application_id()) }}">
+                {{ 'View conversation (closed)' if app.get_status() == 'rejected' else 'Message faculty' }}
+              </a>
               {% if app.get_status() == 'applied' %}
               <form
                 method="POST"

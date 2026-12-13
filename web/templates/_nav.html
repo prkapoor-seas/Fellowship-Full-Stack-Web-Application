@@ -1,0 +1,22 @@
+<nav class="navigationBar" aria-label="Main navigation">
+  <a href="{{ url_for('fellowships') }}" class="{% if request.path == '/fellowships' %}active{% endif %}">Fellowships</a>
+  <a href="{{ url_for('labs') }}" class="{% if request.path == '/labs' %}active{% endif %}">Labs</a>
+  <a href="{{ url_for('faculty') }}" class="{% if request.path == '/faculty' %}active{% endif %}">Faculty</a>
+  {% if current_user.is_authenticated %}
+    {% if current_user.role == 'faculty' %}
+      <a href="{{ url_for('add_fellowship') }}" class="{% if request.path == '/add_fellowship' %}active{% endif %}">Add a Fellowship</a>
+      <a href="{{ url_for('faculty_all_applicants') }}" class="{% if request.path == '/faculty/applicants' %}active{% endif %}">Applicants</a>
+    {% elif current_user.role == 'student' %}
+      <a href="{{ url_for('applications') }}" class="{% if request.path == '/applications' %}active{% endif %}">Applications</a>
+      <a href="{{ url_for('saved_fellowships') }}" class="{% if request.path == '/saved_fellowships' %}active{% endif %}">Saved Fellowships</a>
+      <a href="{{ url_for('recommendations') }}" class="{% if request.path == '/recommendations' %}active{% endif %}">Recommended for You</a>
+    {% endif %}
+    {% if current_user.role in ('student', 'faculty') %}
+      <a href="{{ url_for('messages_inbox') }}" class="{% if request.path == '/messages' or request.path.startswith('/messages/') %}active{% endif %}">Messages</a>
+    {% endif %}
+    <a href="{{ url_for('profile') }}" class="{% if request.path == '/profile' %}active{% endif %}">Profile</a>
+    <a href="{{ url_for('logout') }}">Logout</a>
+  {% else %}
+    <a href="{{ url_for('login') }}" class="{% if request.path == '/login' %}active{% endif %}">Login</a>
+  {% endif %}
+</nav>
