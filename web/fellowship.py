@@ -5,6 +5,7 @@ from sqlite3 import connect
 
 import uuid
 import json
+import hashlib
 
 import pymupdf
 from itsdangerous import URLSafeTimedSerializer
@@ -17,7 +18,8 @@ from database import get_faculty_information, get_labs_information, get_fellowsh
     get_student_academic_info, get_eligible_fellowship_ids, \
     save_fellowship, unsave_fellowship, get_saved_fellowship_ids, is_fellowship_saved, get_saved_fellowships, \
     delete_application, delete_fellowship, get_notification_subscribers, \
-    subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships
+    subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships, \
+    get_cached_ai_result, cache_ai_result, consume_ai_rate_limit
 import analytics_client
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -37,7 +39,11 @@ import requests
 from bs4 import BeautifulSoup
 from google import genai
 from google.genai import types
-from resume_insights_chain import generate_faculty_insights, generate_student_recommendations
+from resume_insights_chain import (
+    AI_PROMPT_VERSION,
+    generate_faculty_insights,
+    generate_student_recommendations,
+)
 
 # Load secrets from .env (gitignored). Copy .env.example to .env and fill it in.
 load_dotenv()
@@ -55,6 +61,36 @@ if not app.secret_key:
 login_manager = LoginManager()
 login_manager.init_app(app)
 login_manager.login_view = 'login'
+
+AI_RATE_LIMITS = {
+    'faculty_insights': (10, 60),
+    'student_recommendations': (3, 60 * 60),
+}
+
+
+def _ai_cache_key(operation, resume_data, payload):
+    """Hash every input that can materially change a generated result."""
+    digest = hashlib.sha256()
+    digest.update(operation.encode())
+    digest.update(b'\0')
+    digest.update(AI_PROMPT_VERSION.encode())
+    digest.update(b'\0')
+    digest.update(os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite').encode())
+    digest.update(b'\0')
+    digest.update(resume_data)
+    digest.update(b'\0')
+    digest.update(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode())
+    return digest.hexdigest()
+
+
+def _faculty_insights_context(fellowship):
+    return {
+        "position_title": fellowship.get_fellowship_name(),
+        "lab_name": fellowship.get_lab_name(),
+        "position_description": fellowship.get_description(),
+        "eligible_class_years": fellowship.get_class_years(),
+        "lab_website": fellowship.get_lab_website(),
+    }
 
 @app.before_request
 def _ensure_visitor_id():
@@ -233,9 +269,34 @@ def recommendations():
                 parsed_resume = extract_resume_data(
                     resume_info['data'], resume_info['filename']
                 )
-                recommendation_results = generate_student_recommendations(
-                    parsed_resume, contexts
+                cache_key = _ai_cache_key(
+                    'student_recommendations', resume_info['data'], contexts
                 )
+                recommendation_results = get_cached_ai_result(cache_key)
+                if recommendation_results is None:
+                    limit, window = AI_RATE_LIMITS['student_recommendations']
+                    allowed, retry_after = consume_ai_rate_limit(
+                        current_user.net_id,
+                        'student_recommendations',
+                        limit,
+                        window,
+                    )
+                    if not allowed:
+                        minutes = max(1, (retry_after + 59) // 60)
+                        flash(
+                            f"AI recommendation limit reached. Try again in about {minutes} minute(s).",
+                            "warning",
+                        )
+                        return redirect(url_for('recommendations'))
+                    recommendation_results = generate_student_recommendations(
+                        parsed_resume, contexts
+                    )
+                    cache_ai_result(
+                        cache_key,
+                        'student_recommendations',
+                        current_user.net_id,
+                        recommendation_results,
+                    )
 
                 fellowship_by_id = {
                     fellowship.get_fellowship_id(): fellowship
@@ -275,7 +336,7 @@ def withdraw_application(fellowship_id):
     if delete_application(fellowship_id, net_id):
         flash("Application withdrawn successfully.", "success")
     else:
-        flash("Error withdrawing application. Please try again.", "danger")
+        flash("Accepted or rejected applications cannot be withdrawn or submitted again.", "warning")
     return redirect(url_for('applications'))
 
 @app.route('/fellowship/<int:fellowship_id>/delete', methods=['POST'])
@@ -338,6 +399,14 @@ def decide_application(application_id):
         return redirect(url_for('faculty_all_applicants'))
 
     application = get_application_decision_details(application_id, current_user.net_id)
+    if not application:
+        flash("Application not found or you do not have permission to update it.", "danger")
+        return redirect(url_for('faculty_all_applicants'))
+
+    if application['status'] in {'accepted', 'rejected'}:
+        flash("This application already has a final decision and cannot be changed.", "warning")
+        return redirect(url_for('faculty_all_applicants'))
+
     if update_application_status(application_id, current_user.net_id, decision):
         flash(f"Application {decision}.", "success")
         if decision == 'accepted' and application and application['status'] != 'accepted':
@@ -350,6 +419,23 @@ def decide_application(application_id):
                 )
     else:
         flash("Application not found or you do not have permission to update it.", "danger")
+
+    return redirect(url_for('faculty_all_applicants'))
+
+
+@app.route('/faculty/applications/<int:application_id>/notify-acceptance', methods=['POST'])
+@role_required('faculty')
+def notify_application_acceptance(application_id):
+    """Retry an acceptance notification without changing the final decision."""
+    application = get_application_decision_details(application_id, current_user.net_id)
+    if not application:
+        flash("Application not found or you do not have permission to notify it.", "danger")
+    elif application['status'] != 'accepted':
+        flash("Only accepted applicants can receive an acceptance notification.", "warning")
+    elif send_acceptance_email(application):
+        flash("The acceptance email was sent.", "success")
+    else:
+        flash("The acceptance email could not be sent. Check the server email configuration.", "warning")
 
     return redirect(url_for('faculty_all_applicants'))
 
@@ -406,16 +492,9 @@ def apply_fellowship(fellowship_id):
             return render_template("apply_fellowship.html", fellowship=fellowship, resume_info=resume_info)
 
 def generate_student_profile(parsed_content, fellowship):
-
-    fellowship_context = {
-        "position_title": fellowship.get_fellowship_name(),
-        "lab_name": fellowship.get_lab_name(),
-        "position_description": fellowship.get_description(),
-        "eligible_class_years": fellowship.get_class_years(),
-        "lab_website": fellowship.get_lab_website()
-    }
-
-    return generate_faculty_insights(parsed_content, fellowship_context)
+    return generate_faculty_insights(
+        parsed_content, _faculty_insights_context(fellowship)
+    )
 
 def extract_resume_data(resume_data, resume_filename):
     extension = Path(resume_filename).suffix.lower()
@@ -487,13 +566,32 @@ def parse_resume(student_net_id, fellowship_id):
             resume_data,
             filename
         )
+        context = _faculty_insights_context(fellowship)
+        cache_key = _ai_cache_key('faculty_insights', resume_data, context)
+        student_profile = get_cached_ai_result(cache_key)
+        cache_hit = student_profile is not None
 
-        student_profile = generate_student_profile(
-            parsed_content,
-            fellowship
-        )
+        if not cache_hit:
+            limit, window = AI_RATE_LIMITS['faculty_insights']
+            allowed, retry_after = consume_ai_rate_limit(
+                current_user.net_id, 'faculty_insights', limit, window
+            )
+            if not allowed:
+                response = jsonify({
+                    "error": "AI insight limit reached. Please try again shortly.",
+                    "retry_after": retry_after,
+                })
+                response.headers['Retry-After'] = str(retry_after)
+                return response, 429
+            student_profile = generate_faculty_insights(parsed_content, context)
+            cache_ai_result(
+                cache_key,
+                'faculty_insights',
+                current_user.net_id,
+                student_profile,
+            )
 
-        return jsonify({"profile": student_profile})
+        return jsonify({"profile": student_profile, "cached": cache_hit})
 
     except (ValueError, pymupdf.FileDataError):
         return jsonify({

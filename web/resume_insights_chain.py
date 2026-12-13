@@ -5,6 +5,9 @@ import os
 from pydantic import BaseModel, Field
 
 
+AI_PROMPT_VERSION = "2026-12-13-v1"
+
+
 class ResumeEvidence(BaseModel):
     qualification: str = Field(description="Qualification or relevant experience")
     evidence: str = Field(description="Concise supporting text from the résumé")

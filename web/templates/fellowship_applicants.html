@@ -112,8 +112,8 @@
                 <th>Status</th>
                 <th>Applied At</th>
                 <th>AI Insights</th>
-                <th>Resume</th>
                 <th>Decision</th>
+                <th>Resume</th>
               </tr>
             </thead>
             <tbody>
@@ -141,10 +141,21 @@
                   </button>
                 </td>
                 <td class="decision-cell">
+                  {% if a.get_status() == 'applied' %}
                   <form method="POST" action="{{ url_for('decide_application', application_id=a.get_application_id()) }}" class="decision-actions">
                     <button type="submit" name="decision" value="accepted" class="btn decision-button decision-button--accept">Accept</button>
                     <button type="submit" name="decision" value="rejected" class="btn decision-button decision-button--reject">Reject</button>
                   </form>
+                  {% else %}
+                  <div class="decision-final">
+                    <span class="status-badge status-badge--{{ a.get_status() }}">Decision final</span>
+                    {% if a.get_status() == 'accepted' %}
+                    <form method="POST" action="{{ url_for('notify_application_acceptance', application_id=a.get_application_id()) }}" class="inline-form">
+                      <button type="submit" class="email-retry-button" title="Send the acceptance notification again">Resend email</button>
+                    </form>
+                    {% endif %}
+                  </div>
+                  {% endif %}
                 </td>
                 <td class="resume-action-cell">
                   <button

@@ -86,7 +86,11 @@ def test_reaccepting_application_does_not_send_duplicate_email(client, monkeypat
         "get_application_decision_details",
         lambda *args: {"status": "accepted"},
     )
-    monkeypatch.setattr(fellowship, "update_application_status", lambda *args: True)
+    monkeypatch.setattr(
+        fellowship,
+        "update_application_status",
+        lambda *args: (_ for _ in ()).throw(AssertionError("decision must remain locked")),
+    )
     monkeypatch.setattr(
         fellowship,
         "send_acceptance_email",
@@ -97,6 +101,129 @@ def test_reaccepting_application_does_not_send_duplicate_email(client, monkeypat
         "/faculty/applications/12/decision", data={"decision": "accepted"}
     )
     assert response.status_code == 302
+
+
+def test_faculty_cannot_reverse_rejected_application(client, monkeypatch):
+    _login(client, monkeypatch, "faculty")
+    monkeypatch.setattr(
+        fellowship,
+        "get_application_decision_details",
+        lambda *args: {"status": "rejected"},
+    )
+    monkeypatch.setattr(
+        fellowship,
+        "update_application_status",
+        lambda *args: (_ for _ in ()).throw(AssertionError("decision must remain locked")),
+    )
+
+    response = client.post(
+        "/faculty/applications/12/decision", data={"decision": "accepted"}
+    )
+    assert response.status_code == 302
+    with client.session_transaction() as session:
+        assert any("final decision" in message for _, message in session["_flashes"])
+
+
+def test_faculty_can_resend_email_for_accepted_application(client, monkeypatch):
+    _login(client, monkeypatch, "faculty")
+    application = {"status": "accepted"}
+    calls = []
+    monkeypatch.setattr(
+        fellowship, "get_application_decision_details", lambda *args: application
+    )
+    monkeypatch.setattr(
+        fellowship, "send_acceptance_email", lambda details: calls.append(details) or True
+    )
+
+    response = client.post("/faculty/applications/12/notify-acceptance")
+
+    assert response.status_code == 302
+    assert calls == [application]
+
+
+def test_faculty_cannot_send_acceptance_email_for_rejected_application(client, monkeypatch):
+    _login(client, monkeypatch, "faculty")
+    monkeypatch.setattr(
+        fellowship,
+        "get_application_decision_details",
+        lambda *args: {"status": "rejected"},
+    )
+    monkeypatch.setattr(
+        fellowship,
+        "send_acceptance_email",
+        lambda *args: (_ for _ in ()).throw(AssertionError("must not send")),
+    )
+
+    response = client.post("/faculty/applications/12/notify-acceptance")
+
+    assert response.status_code == 302
+
+
+class _FellowshipForInsights:
+    def get_fellowship_id(self): return 10
+    def get_fellowship_name(self): return "Robotics"
+    def get_lab_name(self): return "Robotics Lab"
+    def get_description(self): return "Build robots"
+    def get_class_years(self): return "Senior"
+    def get_lab_website(self): return "https://example.edu"
+
+
+def test_faculty_insights_cache_hit_skips_ai_and_rate_limit(client, monkeypatch):
+    _login(client, monkeypatch, "faculty")
+    monkeypatch.setattr(
+        fellowship, "get_fellowships_by_faculty", lambda *args: [_FellowshipForInsights()]
+    )
+    monkeypatch.setattr(
+        fellowship,
+        "get_student_resume",
+        lambda *args: {"data": b"pdf", "filename": "resume.pdf"},
+    )
+    monkeypatch.setattr(fellowship, "extract_resume_data", lambda *args: {"text": "resume"})
+    monkeypatch.setattr(fellowship, "get_cached_ai_result", lambda *args: {"summary": "cached"})
+    monkeypatch.setattr(
+        fellowship,
+        "consume_ai_rate_limit",
+        lambda *args: (_ for _ in ()).throw(AssertionError("cache hits are not limited")),
+    )
+    monkeypatch.setattr(
+        fellowship,
+        "generate_faculty_insights",
+        lambda *args: (_ for _ in ()).throw(AssertionError("cache hits must not call AI")),
+    )
+
+    response = client.post("/parse_resume/student1/10")
+
+    assert response.status_code == 200
+    assert response.get_json() == {
+        "cached": True,
+        "profile": {"summary": "cached"},
+    }
+
+
+def test_faculty_insights_returns_retry_after_when_limited(client, monkeypatch):
+    _login(client, monkeypatch, "faculty")
+    monkeypatch.setattr(
+        fellowship, "get_fellowships_by_faculty", lambda *args: [_FellowshipForInsights()]
+    )
+    monkeypatch.setattr(
+        fellowship,
+        "get_student_resume",
+        lambda *args: {"data": b"pdf", "filename": "resume.pdf"},
+    )
+    monkeypatch.setattr(fellowship, "extract_resume_data", lambda *args: {"text": "resume"})
+    monkeypatch.setattr(fellowship, "get_cached_ai_result", lambda *args: None)
+    monkeypatch.setattr(fellowship, "consume_ai_rate_limit", lambda *args: (False, 42))
+    monkeypatch.setattr(
+        fellowship,
+        "generate_faculty_insights",
+        lambda *args: (_ for _ in ()).throw(AssertionError("limited calls must not reach AI")),
+    )
+
+    response = client.post("/parse_resume/student1/10")
+
+    assert response.status_code == 429
+    assert response.headers["Retry-After"] == "42"
+    assert response.get_json()["retry_after"] == 42
 
 
 def test_invalid_faculty_decision_does_not_update_database(client, monkeypatch):

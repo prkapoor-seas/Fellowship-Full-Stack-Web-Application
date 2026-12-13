@@ -1,11 +1,96 @@
 from sqlite3 import connect
 from contextlib import closing
+import json
+import time
 
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from Users import Faculty, Labs, Fellowship, AuthUser, Application, Applicant
 
 _DATABASE_URL = 'labsatyale.sqlite'
+
+
+def _ensure_ai_usage_tables(conn):
+    """Create cache and rate-limit storage for existing and fresh databases."""
+    conn.executescript('''
+        CREATE TABLE IF NOT EXISTS ai_result_cache (
+            cache_key TEXT PRIMARY KEY,
+            operation TEXT NOT NULL,
+            user_net_id TEXT NOT NULL,
+            result_json TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_cache_user_operation
+            ON ai_result_cache(user_net_id, operation);
+        CREATE TABLE IF NOT EXISTS ai_rate_events (
+            event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+            user_net_id TEXT NOT NULL,
+            operation TEXT NOT NULL,
+            created_at INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_ai_rate_user_operation_time
+            ON ai_rate_events(user_net_id, operation, created_at);
+    ''')
+
+
+def get_cached_ai_result(cache_key):
+    """Return a previously generated AI result, or None on a cache miss."""
+    with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
+        _ensure_ai_usage_tables(conn)
+        row = conn.execute(
+            'SELECT result_json FROM ai_result_cache WHERE cache_key = ?',
+            (cache_key,),
+        ).fetchone()
+    return json.loads(row[0]) if row else None
+
+
+def cache_ai_result(cache_key, operation, user_net_id, result):
+    """Persist one structured AI result, replacing an identical cache key."""
+    with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
+        _ensure_ai_usage_tables(conn)
+        conn.execute('''
+            INSERT INTO ai_result_cache
+                (cache_key, operation, user_net_id, result_json, created_at)
+            VALUES (?, ?, ?, ?, ?)
+            ON CONFLICT(cache_key) DO UPDATE SET
+                result_json = excluded.result_json,
+                created_at = excluded.created_at
+        ''', (
+            cache_key, operation, user_net_id,
+            json.dumps(result, ensure_ascii=False), int(time.time()),
+        ))
+        conn.commit()
+
+
+def consume_ai_rate_limit(user_net_id, operation, limit, window_seconds):
+    """Atomically consume one AI request allowance.
+
+    Returns ``(allowed, retry_after_seconds)``. Cached requests should bypass
+    this function so they neither cost tokens nor consume user allowance.
+    """
+    now = int(time.time())
+    cutoff = now - window_seconds
+    with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
+        _ensure_ai_usage_tables(conn)
+        conn.execute('BEGIN IMMEDIATE')
+        conn.execute(
+            'DELETE FROM ai_rate_events WHERE created_at <= ?', (cutoff,)
+        )
+        rows = conn.execute('''
+            SELECT created_at FROM ai_rate_events
+            WHERE user_net_id = ? AND operation = ? AND created_at > ?
+            ORDER BY created_at ASC
+        ''', (user_net_id, operation, cutoff)).fetchall()
+        if len(rows) >= limit:
+            conn.commit()
+            retry_after = max(1, rows[0][0] + window_seconds - now)
+            return False, retry_after
+        conn.execute('''
+            INSERT INTO ai_rate_events (user_net_id, operation, created_at)
+            VALUES (?, ?, ?)
+        ''', (user_net_id, operation, now))
+        conn.commit()
+    return True, 0
 
 """
 Database access module for Labs at Yale.
@@ -435,7 +520,7 @@ def get_fellowship_applicants(faculty_net_id, fellowship_id):
 
 
 def update_application_status(application_id, faculty_net_id, status):
-    """Update an application when its fellowship belongs to the faculty member."""
+    """Set the first faculty decision for an application owned by that faculty member."""
     if status not in {'accepted', 'rejected'}:
         return False
 
@@ -445,6 +530,7 @@ def update_application_status(application_id, faculty_net_id, status):
             UPDATE applications
             SET status = ?
             WHERE application_id = ?
+              AND status = 'applied'
               AND fellowship_id IN (
                   SELECT f.fellowship_id
                   FROM fellowships f
@@ -718,10 +804,13 @@ def delete_application(fellowship_id, net_id):
     try:
         with closing(connect(_DATABASE_URL)) as conn:
             cur = conn.cursor()
-            cur.execute('DELETE FROM applications WHERE fellowship_id = ? AND student_net_id = ?',
+            cur.execute("""DELETE FROM applications
+                           WHERE fellowship_id = ?
+                             AND student_net_id = ?
+                             AND status = 'applied'""",
                         (fellowship_id, net_id))
             conn.commit()
-            return True
+            return cur.rowcount == 1
     except Exception as e: 
         print(f"Error deleting application: {e}")
         return False

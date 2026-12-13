@@ -82,3 +82,25 @@ CREATE TABLE password_resets (
     token TEXT NOT NULL,
     created_at DATETIME DEFAULT CURRENT_TIMESTAMP
 );
+
+-- Persistent AI outputs and per-user request accounting.
+CREATE TABLE IF NOT EXISTS ai_result_cache (
+    cache_key TEXT PRIMARY KEY,
+    operation TEXT NOT NULL,
+    user_net_id TEXT NOT NULL,
+    result_json TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_cache_user_operation
+    ON ai_result_cache(user_net_id, operation);
+
+CREATE TABLE IF NOT EXISTS ai_rate_events (
+    event_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    user_net_id TEXT NOT NULL,
+    operation TEXT NOT NULL,
+    created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_ai_rate_user_operation_time
+    ON ai_rate_events(user_net_id, operation, created_at);

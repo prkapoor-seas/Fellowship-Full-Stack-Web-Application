@@ -57,6 +57,50 @@ def test_faculty_can_accept_application_for_owned_fellowship(tmp_path, monkeypat
     assert status == "accepted"
 
 
+def test_faculty_cannot_change_a_final_decision(tmp_path, monkeypatch):
+    database_path = tmp_path / "decisions.sqlite"
+    _create_decision_database(database_path)
+    monkeypatch.setattr(database, "_DATABASE_URL", str(database_path))
+
+    assert database.update_application_status(100, "faculty1", "accepted") is True
+    assert database.update_application_status(100, "faculty1", "rejected") is False
+
+    with connect(database_path) as conn:
+        status = conn.execute(
+            "SELECT status FROM applications WHERE application_id = 100"
+        ).fetchone()[0]
+    assert status == "accepted"
+
+
+def test_student_cannot_withdraw_a_final_application(tmp_path, monkeypatch):
+    database_path = tmp_path / "decisions.sqlite"
+    _create_decision_database(database_path)
+    monkeypatch.setattr(database, "_DATABASE_URL", str(database_path))
+
+    assert database.update_application_status(100, "faculty1", "rejected") is True
+    assert database.delete_application(10, "student1") is False
+
+    with connect(database_path) as conn:
+        application = conn.execute(
+            "SELECT status FROM applications WHERE application_id = 100"
+        ).fetchone()
+    assert application == ("rejected",)
+
+
+def test_student_can_withdraw_an_undecided_application(tmp_path, monkeypatch):
+    database_path = tmp_path / "decisions.sqlite"
+    _create_decision_database(database_path)
+    monkeypatch.setattr(database, "_DATABASE_URL", str(database_path))
+
+    assert database.delete_application(10, "student1") is True
+
+    with connect(database_path) as conn:
+        application = conn.execute(
+            "SELECT 1 FROM applications WHERE application_id = 100"
+        ).fetchone()
+    assert application is None
+
+
 def test_faculty_cannot_decide_another_facultys_application(tmp_path, monkeypatch):
     database_path = tmp_path / "decisions.sqlite"
     _create_decision_database(database_path)

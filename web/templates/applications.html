@@ -99,6 +99,7 @@
             <td><span class="status-badge status-badge--{{ app.get_status() }}">{{ app.get_status()|title }}</span></td>
             <td class="table-nowrap">{{ app.get_formatted_applied_at() }}</td>
             <td class="table-action-cell">
+              {% if app.get_status() == 'applied' %}
               <form
                 method="POST"
                 action="{{ url_for('withdraw_application', fellowship_id=app.fellowship_id) }}"
@@ -112,6 +113,9 @@
                   Withdraw
                 </button>
               </form>
+              {% else %}
+              <span class="status-badge status-badge--{{ app.get_status() }}">Decision final</span>
+              {% endif %}
             </td>
           </tr>
           {% endfor %}
