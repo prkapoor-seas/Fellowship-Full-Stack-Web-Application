@@ -45,6 +45,7 @@
             class="{% if request.path == '/saved_fellowships' %}active{% endif %}"
             >Saved Fellowships</a
           >
+          <a href="{{ url_for('messages_inbox') }}">Messages</a>
           <a href="{{ url_for('recommendations') }}" class="{% if request.path == '/recommendations' %}active{% endif %}">Recommended for You</a>
           {% endif %}
 
@@ -99,6 +100,7 @@
             <td><span class="status-badge status-badge--{{ app.get_status() }}">{{ app.get_status()|title }}</span></td>
             <td class="table-nowrap">{{ app.get_formatted_applied_at() }}</td>
             <td class="table-action-cell">
+              <a class="btn btn--primary" href="{{ url_for('application_messages', application_id=app.get_application_id()) }}">Messages</a>
               {% if app.get_status() == 'applied' %}
               <form
                 method="POST"

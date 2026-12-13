@@ -77,6 +77,25 @@ CREATE TABLE IF NOT EXISTS applications (
     UNIQUE (fellowship_id, student_net_id)
 );
 
+-- One private conversation per application. Existing databases create this
+-- table on first messaging request via database._ensure_message_table.
+CREATE TABLE IF NOT EXISTS application_messages (
+    message_id INTEGER PRIMARY KEY AUTOINCREMENT,
+    application_id INTEGER NOT NULL,
+    sender_net_id TEXT NOT NULL,
+    recipient_net_id TEXT NOT NULL,
+    body TEXT NOT NULL CHECK (length(body) BETWEEN 1 AND 5000),
+    created_at DATETIME NOT NULL DEFAULT CURRENT_TIMESTAMP,
+    email_status TEXT NOT NULL DEFAULT 'pending'
+        CHECK (email_status IN ('pending', 'sending', 'sent', 'failed', 'skipped')),
+    FOREIGN KEY (application_id) REFERENCES applications(application_id) ON DELETE CASCADE,
+    FOREIGN KEY (sender_net_id) REFERENCES users(net_id),
+    FOREIGN KEY (recipient_net_id) REFERENCES users(net_id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_application_messages_thread
+    ON application_messages(application_id, message_id);
+
 CREATE TABLE password_resets (
     email TEXT NOT NULL,
     token TEXT NOT NULL,

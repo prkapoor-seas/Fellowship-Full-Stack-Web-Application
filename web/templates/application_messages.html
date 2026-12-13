@@ -1,0 +1,65 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Application messages - Labs at Yale</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="inner_topbar">
+        <div class="logo"><a class="logotext" href="{{ url_for('index') }}">LabsAtYale</a></div>
+        <nav class="navigationBar">
+          <a href="{{ url_for('fellowships') }}">Fellowships</a>
+          {% if current_user.role == 'faculty' %}
+          <a href="{{ url_for('faculty_all_applicants') }}">Applicants</a>
+          {% else %}
+          <a href="{{ url_for('applications') }}">Applications</a>
+          {% endif %}
+          <a href="{{ url_for('messages_inbox') }}" class="active">Messages</a>
+          <a href="{{ url_for('profile') }}">Profile</a>
+          <a href="{{ url_for('logout') }}">Logout</a>
+        </nav>
+      </div>
+    </header>
+    <main class="page-shell message-page">
+      {% include "_flashes.html" %}
+      <a class="message-back-link" href="{{ url_for('messages_inbox') }}">← All messages</a>
+      <div class="page-header">
+        <h1>{{ conversation.fellowship_name }}</h1>
+        <p>{{ conversation.lab_name }} · {{ conversation.student_name }} and {{ conversation.faculty_name }}</p>
+      </div>
+      <div class="message-thread" aria-label="Conversation">
+        {% for message in conversation.messages %}
+        <article class="message-bubble {% if message.sender_net_id == current_user.net_id %}message-bubble--mine{% endif %}">
+          <div class="message-meta">
+            <strong>{{ conversation.student_name if message.sender_net_id == conversation.student_net_id else conversation.faculty_name }}</strong>
+            <time>{{ message.created_at }}</time>
+          </div>
+          <p>{{ message.body }}</p>
+          {% if message.sender_net_id == current_user.net_id and message.email_status == 'failed' %}
+          <form method="post" action="{{ url_for('retry_message_email', application_id=conversation.application_id, message_id=message.message_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <button type="submit" class="message-retry">Retry email to student</button>
+          </form>
+          {% endif %}
+        </article>
+        {% else %}
+        <p class="no-results">No messages yet. Start the conversation below.</p>
+        {% endfor %}
+      </div>
+      {% if conversation.status == 'rejected' %}
+      <p class="message-closed" role="status">This application was rejected. The conversation is closed and neither person can send more messages.</p>
+      {% else %}
+      <form method="post" action="{{ url_for('application_messages', application_id=conversation.application_id) }}" class="message-compose">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <label for="message-body">New message</label>
+        <textarea id="message-body" name="body" required maxlength="5000" rows="5" placeholder="Write your message to {{ conversation.faculty_name if current_user.net_id == conversation.student_net_id else conversation.student_name }}"></textarea>
+        <p>{% if current_user.role == 'student' %}Your message will appear in the faculty inbox.{% else %}Your message will appear in the student's inbox and an email copy will be sent when email is configured.{% endif %}</p>
+        <button class="btn btn--primary" type="submit">Send message</button>
+      </form>
+      {% endif %}
+    </main>
+  </body>
+</html>

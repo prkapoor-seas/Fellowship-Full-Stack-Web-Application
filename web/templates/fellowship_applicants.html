@@ -38,6 +38,7 @@
             class="{% if request.path == '/faculty/applicants' %}active{% endif %}"
             >Applicants</a
           >
+          <a href="{{ url_for('messages_inbox') }}">Messages</a>
           {% endif %} {% if current_user.role == 'student' %}
           <a
             href="{{ url_for('applications') }}"
@@ -114,6 +115,7 @@
                 <th>AI Insights</th>
                 <th>Decision</th>
                 <th>Resume</th>
+                <th>Messages</th>
               </tr>
             </thead>
             <tbody>
@@ -167,13 +169,14 @@
                     View Resume
                   </button>
                 </td>
+                <td class="table-action-cell"><a class="btn btn--primary" href="{{ url_for('application_messages', application_id=a.get_application_id()) }}">Messages</a></td>
               </tr>
               <tr
                 id="insights-{{ item.fellowship.get_fellowship_id() }}-{{ loop.index }}"
                 class="insights-row"
                 hidden
               >
-                <td colspan="10">
+                <td colspan="11">
                   <div class="ai-insights-inline" role="status" aria-live="polite">
                     <h3>AI Insights</h3>
                     <div class="ai-insights-content">
@@ -187,7 +190,7 @@
                 class="resume-row"
                 hidden
               >
-                <td colspan="10">
+                <td colspan="11">
                   <div class="resume-viewer">
                     <iframe
                       data-src="{{ url_for('view_resume_student', student_net_id=a.get_student_net_id()) }}"

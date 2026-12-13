@@ -1,0 +1,52 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Messages - Labs at Yale</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='styles.css') }}" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div class="inner_topbar">
+        <div class="logo"><a class="logotext" href="{{ url_for('index') }}">LabsAtYale</a></div>
+        <nav class="navigationBar">
+          <a href="{{ url_for('fellowships') }}">Fellowships</a>
+          {% if current_user.role == 'faculty' %}
+          <a href="{{ url_for('faculty_all_applicants') }}">Applicants</a>
+          {% else %}
+          <a href="{{ url_for('applications') }}">Applications</a>
+          {% endif %}
+          <a href="{{ url_for('messages_inbox') }}" class="active">Messages</a>
+          <a href="{{ url_for('profile') }}">Profile</a>
+          <a href="{{ url_for('logout') }}">Logout</a>
+        </nav>
+      </div>
+    </header>
+    <main class="page-shell">
+      {% include "_flashes.html" %}
+      <div class="page-header">
+        <h1>Messages</h1>
+        <p>Conversations about your fellowship applications.</p>
+      </div>
+      {% if conversations %}
+      <div class="message-inbox-list">
+        {% for item in conversations %}
+        <a class="message-inbox-item" href="{{ url_for('application_messages', application_id=item.application_id) }}">
+          <span>
+            <strong>{{ item.fellowship_name }}</strong>
+            <small>With {{ item.other_name }}</small>
+          </span>
+          <span class="status-badge status-badge--{{ item.status }}">{{ item.status|title }}</span>
+        </a>
+        {% endfor %}
+      </div>
+      {% else %}
+      <section class="empty-state-card">
+        <h2>No conversations yet</h2>
+        <p>Once a student applies, the student and the fellowship faculty member can exchange messages here.</p>
+      </section>
+      {% endif %}
+    </main>
+  </body>
+</html>

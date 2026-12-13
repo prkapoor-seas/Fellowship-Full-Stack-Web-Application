@@ -7,6 +7,8 @@ import uuid
 import json
 import hashlib
 import random
+import secrets
+import hmac
 
 import pymupdf
 from itsdangerous import URLSafeTimedSerializer
@@ -22,6 +24,10 @@ from database import get_faculty_information, get_labs_information, get_fellowsh
     subscribe_to_notifications, unsubscribe_from_notifications, is_subscribed, get_applied_fellowships, \
     get_cached_ai_result, cache_ai_result, consume_ai_rate_limit, \
     create_description_comparison, get_description_comparison, mark_description_preference
+from database import (
+    get_application_conversation, get_message_inbox, create_application_message,
+    claim_message_email, finish_message_email,
+)
 import analytics_client
 from flask_login import LoginManager, UserMixin, login_user, logout_user, login_required, current_user
 from werkzeug.security import generate_password_hash, check_password_hash
@@ -640,6 +646,118 @@ def view_resume_student(student_net_id):
         mimetype="application/pdf",
         headers={"Content-Disposition": f"inline; filename={filename}"}
     )
+
+
+def send_message_email(message):
+    """Email a faculty message to its student recipient."""
+    smtp_email = os.environ.get('SMTP_EMAIL')
+    smtp_password = os.environ.get('SMTP_PASSWORD')
+    if not smtp_email or not smtp_password:
+        return False
+
+    email = MIMEMultipart()
+    email['From'] = smtp_email
+    email['To'] = message['recipient_email']
+    email['Subject'] = f"LabsAtYale message: {message['fellowship_name']}"
+    email.attach(MIMEText(
+        f"{message['sender_name']} sent you a message about "
+        f"{message['fellowship_name']}:\n\n{message['body']}\n\n"
+        "Sign in to LabsAtYale to reply.",
+        'plain', 'utf-8',
+    ))
+    smtp = None
+    try:
+        smtp = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
+        smtp.starttls()
+        smtp.login(smtp_email, smtp_password)
+        smtp.sendmail(smtp_email, message['recipient_email'], email.as_string())
+        return True
+    except Exception:
+        current_app.logger.exception('Could not send application message email')
+        return False
+    finally:
+        if smtp is not None:
+            try:
+                smtp.quit()
+            except Exception:
+                pass
+
+
+def _deliver_message_email(message_id, sender_net_id):
+    message = claim_message_email(message_id, sender_net_id)
+    if message is None:
+        return False
+    sent = send_message_email(message)
+    finish_message_email(message_id, sent)
+    return sent
+
+
+def _message_csrf_token():
+    if '_message_csrf_token' not in session:
+        session['_message_csrf_token'] = secrets.token_urlsafe(32)
+    return session['_message_csrf_token']
+
+
+def _valid_message_csrf():
+    return hmac.compare_digest(request.form.get('csrf_token', ''), _message_csrf_token())
+
+
+@app.route('/messages')
+@role_required('student', 'faculty')
+def messages_inbox():
+    return render_template('messages_inbox.html', conversations=get_message_inbox(current_user.net_id))
+
+
+@app.route('/messages/<int:application_id>', methods=['GET', 'POST'])
+@role_required('student', 'faculty')
+def application_messages(application_id):
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    if conversation is None:
+        return 'Conversation not found', 404
+    if request.method == 'POST':
+        if not _valid_message_csrf():
+            return 'Invalid form token', 400
+        if conversation['status'] == 'rejected':
+            flash('This application was rejected, so the conversation is closed.', 'warning')
+            return redirect(url_for('application_messages', application_id=application_id))
+        try:
+            message_id = create_application_message(
+                application_id, current_user.net_id, request.form.get('body', '')
+            )
+        except ValueError as error:
+            flash(str(error), 'danger')
+            return redirect(url_for('application_messages', application_id=application_id))
+        if message_id is False:
+            flash('This application was rejected, so the conversation is closed.', 'warning')
+        elif message_id is None:
+            return 'Conversation not found', 404
+        elif current_user.net_id == conversation['student_net_id']:
+            flash('Message sent to the faculty inbox.', 'success')
+        elif _deliver_message_email(message_id, current_user.net_id):
+            flash('Message sent and emailed.', 'success')
+        else:
+            flash('Message saved, but email delivery failed. Use Retry email to send the copy.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    return render_template('application_messages.html', conversation=conversation,
+                           csrf_token=_message_csrf_token())
+
+
+@app.route('/messages/<int:application_id>/<int:message_id>/retry-email', methods=['POST'])
+@role_required('student', 'faculty')
+def retry_message_email(application_id, message_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    if conversation is None or not any(
+        m['message_id'] == message_id and m['sender_net_id'] == current_user.net_id
+        and m['email_status'] == 'failed' for m in conversation['messages']
+    ):
+        return 'Message not found', 404
+    if _deliver_message_email(message_id, current_user.net_id):
+        flash('Email copy sent.', 'success')
+    else:
+        flash('Email delivery failed. Check the server email configuration.', 'warning')
+    return redirect(url_for('application_messages', application_id=application_id))
 
 
 @app.route('/applications', methods=['GET'])
