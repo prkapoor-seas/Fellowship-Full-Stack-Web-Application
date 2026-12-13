@@ -1,7 +1,7 @@
 from sqlite3 import connect
 
 import database
-from Users import format_class_years
+from Users import format_class_years, format_minimum_eligibility
 
 
 def _create_eligibility_database(path):
@@ -43,6 +43,12 @@ def test_higher_standing_meets_lower_minimum(tmp_path, monkeypatch):
 def test_display_expands_from_lowest_selected_standing():
     assert format_class_years("Junior,Senior") == "Junior,Senior,Master’s"
     assert format_class_years("2026,2027,2028") == "Sophomore,Junior,Senior,Master’s"
+
+
+def test_minimum_eligibility_displays_only_lowest_standing():
+    assert format_minimum_eligibility("Junior,Senior") == "Junior"
+    assert format_minimum_eligibility("2026,2027,2028") == "Sophomore"
+    assert format_minimum_eligibility("Masters") == "Master’s"
 
 
 def test_masters_standing_has_correct_display_label(tmp_path, monkeypatch):

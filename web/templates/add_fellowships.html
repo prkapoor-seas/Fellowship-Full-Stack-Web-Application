@@ -78,7 +78,6 @@
               <label><input type="radio" name="class_year[]" value="Masters" /> Master’s</label>
             </div>
           </details>
-          <small>Students at the selected minimum standing or any higher standing are eligible.</small>
         </div>
 
         <div class="form-row">
@@ -92,13 +91,49 @@
                 rows="6"
               ></textarea>
               <div class="description-actions">
+                <label class="approach-picker" for="ai-approach">
+                  Approach
+                  <select id="ai-approach">
+                    <option value="">Auto select</option>
+                    <option value="structured">Structured</option>
+                    <option value="student_focused">Student focused</option>
+                    <option value="research_focused">Research focused</option>
+                  </select>
+                </label>
+                <button type="button" id="compare-ai" class="ai-btn ai-btn--secondary">
+                  Compare drafts
+                </button>
                 <button type="button" id="generate-ai" class="ai-btn">
                   ✨ Generate with AI
                 </button>
               </div>
             </div>
+            <p id="ai-status" class="ai-generation-status" aria-live="polite"></p>
           </div>
         </div>
+
+        <section id="ai-comparison" class="ai-comparison" hidden aria-labelledby="comparison-title">
+          <div class="ai-comparison-header">
+            <div>
+              <p class="eyebrow">Blind comparison</p>
+              <h3 id="comparison-title">Which draft is more useful?</h3>
+            </div>
+            <p>Approach names are hidden to keep the evaluation unbiased.</p>
+          </div>
+          <div class="ai-candidate-grid">
+            <article class="ai-candidate">
+              <span>Draft A</span>
+              <p id="candidate-a"></p>
+              <button type="button" class="ai-preference-button" data-preference="A">Prefer A and use draft</button>
+            </article>
+            <article class="ai-candidate">
+              <span>Draft B</span>
+              <p id="candidate-b"></p>
+              <button type="button" class="ai-preference-button" data-preference="B">Prefer B and use draft</button>
+            </article>
+          </div>
+          <button type="button" id="prefer-tie" class="ai-tie-button">No preference / tie</button>
+        </section>
 
         <div class="form-row">
           <label for="deadline">Deadline:</label>
@@ -123,7 +158,7 @@
       (function () {
         const dropdown = document.getElementById("class-year-input");
         const summary = dropdown.querySelector("summary");
-        const checkboxes = dropdown.querySelectorAll('input[type="checkbox"]');
+        const checkboxes = dropdown.querySelectorAll('input[type="radio"]');
 
         function updateSummary() {
           const selected = Array.from(checkboxes)
@@ -139,32 +174,104 @@
         );
       })();
 
-      document.getElementById("generate-ai").addEventListener("click", async () => {
-        const button = document.getElementById("generate-ai");
+      const generateButton = document.getElementById("generate-ai");
+      const compareButton = document.getElementById("compare-ai");
+      const comparisonPanel = document.getElementById("ai-comparison");
+      const status = document.getElementById("ai-status");
+      const description = document.getElementById("description");
+      let activeComparison = null;
+      let candidates = {};
 
-        button.disabled = true;
-        button.textContent = "Generating...";
+      async function callGenerator(payload) {
+        const response = await fetch("/fellowships/generate_description", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(payload),
+        });
+        const data = await response.json();
+        if (!response.ok) throw new Error(data.error || "Generation failed");
+        return data;
+      }
 
+      function setBusy(isBusy, message = "") {
+        generateButton.disabled = isBusy;
+        compareButton.disabled = isBusy;
+        status.textContent = message;
+      }
+
+      generateButton.addEventListener("click", async () => {
+        setBusy(true, "Generating a fellowship description…");
+        comparisonPanel.hidden = true;
         try {
-            const response = await fetch("/fellowships/generate_description", {
-                method: "POST"
-            });
-
-            if (!response.ok) {
-                throw new Error("Generation failed");
-            }
-
-            const data = await response.json();
-
-            document.getElementById("description").value = data.description;
-
+          const data = await callGenerator({
+            mode: "generate",
+            approach: document.getElementById("ai-approach").value,
+            fellowship_name: document.getElementById("fellow-input").value,
+          });
+          description.value = data.description;
+          status.textContent = data.cached
+            ? "Loaded a previously generated draft."
+            : "Draft generated. Review and edit it before submitting.";
         } catch (error) {
-            alert("Unable to generate description.");
+          status.textContent = error.message;
         } finally {
-            button.disabled = false;
-            button.textContent = "✨ Generate with AI";
+          setBusy(false, status.textContent);
         }
-    });
+      });
+
+      compareButton.addEventListener("click", async () => {
+        setBusy(true, "Generating two blinded drafts…");
+        comparisonPanel.hidden = true;
+        try {
+          const data = await callGenerator({
+            mode: "compare",
+            compare: true,
+            fellowship_name: document.getElementById("fellow-input").value,
+          });
+          activeComparison = data.comparison_id;
+          candidates = Object.fromEntries(
+            data.candidates.map((candidate) => [candidate.slot, candidate.description]),
+          );
+          document.getElementById("candidate-a").textContent = candidates.A;
+          document.getElementById("candidate-b").textContent = candidates.B;
+          comparisonPanel.querySelectorAll("button").forEach((button) => button.disabled = false);
+          comparisonPanel.hidden = false;
+          status.textContent = "Choose the draft you prefer to update the Elo ratings.";
+        } catch (error) {
+          status.textContent = error.message;
+        } finally {
+          setBusy(false, status.textContent);
+        }
+      });
+
+      async function submitPreference(preferred) {
+        if (!activeComparison) return;
+        setBusy(true, "Recording your preference…");
+        comparisonPanel.querySelectorAll("button").forEach((button) => button.disabled = true);
+        try {
+          await callGenerator({
+            mode: "preference",
+            comparison_id: activeComparison,
+            preferred,
+          });
+          if (preferred === "A" || preferred === "B") description.value = candidates[preferred];
+          comparisonPanel.hidden = true;
+          status.textContent = preferred === "TIE"
+            ? "Tie recorded. Your current description was left unchanged."
+            : `Preference recorded. Draft ${preferred} is ready to edit.`;
+          activeComparison = null;
+        } catch (error) {
+          status.textContent = error.message;
+          comparisonPanel.querySelectorAll("button").forEach((button) => button.disabled = false);
+        } finally {
+          setBusy(false, status.textContent);
+        }
+      }
+
+      document.querySelectorAll(".ai-preference-button").forEach((button) =>
+        button.addEventListener("click", () => submitPreference(button.dataset.preference)),
+      );
+      document.getElementById("prefer-tie").addEventListener("click", () => submitPreference("TIE"));
     </script>
   </body>
 </html>

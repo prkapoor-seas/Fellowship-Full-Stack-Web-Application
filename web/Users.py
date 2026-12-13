@@ -49,6 +49,38 @@ def format_class_years(class_years):
     return ",".join(display_standings[minimum_rank - 1:])
 
 
+def format_minimum_eligibility(class_years):
+    """Return only the lowest eligible standing from current or legacy values."""
+    if not class_years:
+        return "Not specified"
+    standing_ranks = {
+        "freshman": 1,
+        "sophomore": 2,
+        "junior": 3,
+        "senior": 4,
+        "masters": 5,
+        "master’s": 5,
+    }
+    labels = {
+        1: "Freshman",
+        2: "Sophomore",
+        3: "Junior",
+        4: "Senior",
+        5: "Master’s",
+    }
+    values = [
+        CLASS_YEAR_LABELS.get(value.strip(), value.strip())
+        for value in str(class_years).split(",")
+        if value.strip()
+    ]
+    ranks = [
+        standing_ranks[value.lower()]
+        for value in values
+        if value.lower() in standing_ranks
+    ]
+    return labels[min(ranks)] if ranks else values[0]
+
+
 def format_deadline(deadline):
     """Format an ISO database date for display while tolerating legacy values."""
     if not deadline:
@@ -322,6 +354,10 @@ class Fellowship:
         """Return eligible class years for the fellowship."""
         return format_class_years(self.class_years)
 
+    def get_minimum_eligibility(self):
+        """Return the lowest academic standing that may apply."""
+        return format_minimum_eligibility(self.class_years)
+
     def get_description(self):
         """Return the fellowship description."""
         return self.description
@@ -398,6 +434,7 @@ class Application:
     def get_lab_name(self): return self.lab_name
     def get_faculty_name(self): return self.faculty_name
     def get_class_years(self): return format_class_years(self.class_years)
+    def get_minimum_eligibility(self): return format_minimum_eligibility(self.class_years)
     def get_description(self): return self.description
     def get_deadline(self): return self.deadline
     def get_formatted_deadline(self): return format_deadline(self.deadline)

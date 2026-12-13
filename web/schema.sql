@@ -104,3 +104,18 @@ CREATE TABLE IF NOT EXISTS ai_rate_events (
 
 CREATE INDEX IF NOT EXISTS idx_ai_rate_user_operation_time
     ON ai_rate_events(user_net_id, operation, created_at);
+
+CREATE TABLE IF NOT EXISTS genai_description_comparisons (
+    comparison_id TEXT PRIMARY KEY,
+    faculty_net_id TEXT NOT NULL,
+    approach_a TEXT NOT NULL,
+    approach_b TEXT NOT NULL,
+    description_a TEXT NOT NULL,
+    description_b TEXT NOT NULL,
+    preferred TEXT,
+    created_at INTEGER NOT NULL,
+    voted_at INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_genai_comparison_faculty
+    ON genai_description_comparisons(faculty_net_id, created_at DESC);

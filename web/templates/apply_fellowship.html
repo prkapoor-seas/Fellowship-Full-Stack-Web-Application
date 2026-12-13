@@ -41,7 +41,7 @@
       </div>
 
       <section class="application-summary-grid" aria-label="Fellowship details">
-        <div><span>Eligible class years</span><strong>{{ fellowship.get_class_years().replace(",", ", ") }}</strong></div>
+        <div><span>Minimum eligibility</span><strong>{{ fellowship.get_minimum_eligibility() }}</strong></div>
         <div><span>Stipend</span><strong>${{ fellowship.get_stipend() }}</strong></div>
         <div>
           <span>Lab website</span>

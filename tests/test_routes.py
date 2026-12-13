@@ -114,6 +114,9 @@ class FakeFellowship:
     def get_class_years(self):
         return self._class_years
 
+    def get_minimum_eligibility(self):
+        return "Junior"
+
     def get_faculty_name(self):
         return self._faculty
     
@@ -143,7 +146,8 @@ def test_fellowship_page_renders(client, monkeypatch):
     assert "Test fellowship stuff" in html
     assert "Jan 1, 2024" in html
     assert "$9999" in html
-    assert "2025" in html
+    assert "Minimum Eligibility" in html
+    assert "Junior" in html
 
 # have a second database for testing --> mirrors to some degree
 # the real database -- edge case items that have good test cases

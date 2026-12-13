@@ -73,3 +73,22 @@ def test_ai_usage_tables_are_created_lazily(tmp_path, monkeypatch):
             ).fetchall()
         }
     assert {"ai_result_cache", "ai_rate_events"}.issubset(tables)
+
+
+def test_description_comparison_is_private_and_can_only_be_voted_once(tmp_path, monkeypatch):
+    database_path = tmp_path / "ai.sqlite"
+    monkeypatch.setattr(database, "_DATABASE_URL", str(database_path))
+    monkeypatch.setattr(database.time, "time", lambda: 1000)
+    database.create_description_comparison(
+        "cmp-1", "faculty1", "structured", "research_focused", "Draft A", "Draft B"
+    )
+
+    assert database.get_description_comparison("cmp-1", "faculty2") is None
+    comparison = database.get_description_comparison("cmp-1", "faculty1")
+    assert comparison["approach_a"] == "structured"
+    assert comparison["description_b"] == "Draft B"
+    assert comparison["preferred"] is None
+
+    assert database.mark_description_preference("cmp-1", "faculty1", "structured") is True
+    assert database.mark_description_preference("cmp-1", "faculty1", "research_focused") is False
+    assert database.get_description_comparison("cmp-1", "faculty1")["preferred"] == "structured"

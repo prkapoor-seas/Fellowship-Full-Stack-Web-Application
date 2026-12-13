@@ -79,7 +79,7 @@
           <th class="col-title">Fellowship Name</th>
           <th>Lab Name</th>
           <th>Faculty Name</th>
-          <th>Class Years</th>
+          <th>Minimum Eligibility</th>
           <th>Lab Website</th>
           <th class="sortable" data-column="deadline">Deadline</th>
           <th class="sortable" data-column="stipend">Stipend</th>
@@ -97,7 +97,9 @@
           data-fellowship-id="{{ f.get_fellowship_id() }}"
           data-lab-name="{{ f.get_lab_name() }}"
           data-faculty="{{ f.get_faculty_name() }}"
-          data-class="{{  f.get_class_years() }}"
+          data-eligibility="{{ f.get_minimum_eligibility() }}"
+          data-eligible="{{ 'true' if f.get_fellowship_id() in eligible_fellowship_ids else 'false' }}"
+          data-applied="{{ 'true' if f.get_fellowship_id() in applied_fellowship_ids else 'false' }}"
           data-description="{{ f.get_description() }}"
           data-deadline="{{ f.get_deadline() }}"
           data-deadline-display="{{ f.get_formatted_deadline() }}"
@@ -107,7 +109,7 @@
           <td class="col-title">{{f.get_fellowship_name()}}</td>
           <td>{{f.get_lab_name()}}</td>
           <td>{{f.get_faculty_name()}}</td>
-          <td>{{ f.get_class_years().replace(",", "<br />")|safe }}</td>
+          <td>{{ f.get_minimum_eligibility() }}</td>
           <td>
             {% if f.get_lab_website() %}
             <a href="{{ f.get_lab_website() }}" target="_blank" rel="noopener noreferrer">Visit Website</a>
@@ -130,11 +132,13 @@
 
                 {% if f.get_fellowship_id() in applied_fellowship_ids %}
                     <span class="status-badge status-badge--success">Applied</span>
-                {%  else %}
+                {% elif f.get_fellowship_id() in eligible_fellowship_ids %}
                 <a href="{{ url_for('apply_fellowship', fellowship_id=f.get_fellowship_id()) }}"
                class="btn btn-primary table-action">
                 Apply
                 </a>
+                {% else %}
+                <span class="status-badge status-badge--rejected">Not eligible</span>
                 {%  endif %}
             </td>
             {% endif %}
@@ -156,7 +160,7 @@
           <strong>PI:</strong> <span id="modal-faculty"></span><br />
           <strong>Lab Name:</strong> <span id="modal-lab"></span><br />
           <strong>Lab Website:</strong> <a id="modal-lab-website" target="_blank" rel="noopener noreferrer"></a><br />
-          <strong>Class Years:</strong> <span id="modal-class"></span><br />
+          <strong>Minimum Eligibility:</strong> <span id="modal-eligibility"></span><br />
           <strong>Deadline:</strong> <span id="modal-deadline"></span><br />
           <strong>Stipend:</strong> <span id="modal-stipend"></span>
         </p>
@@ -181,7 +185,7 @@
         const facultyEl = document.getElementById("modal-faculty");
         const labEl = document.getElementById("modal-lab");
         const websiteEl = document.getElementById("modal-lab-website");
-        const classEl = document.getElementById("modal-class");
+        const eligibilityEl = document.getElementById("modal-eligibility");
         const deadlineEl = document.getElementById("modal-deadline");
         const stipendEl = document.getElementById("modal-stipend");
         const applyEl = document.getElementById("modal-apply");
@@ -192,11 +196,12 @@
           labEl.textContent = row.dataset.labName;
           websiteEl.href = row.dataset.labWebsite;
           websiteEl.textContent = row.dataset.labWebsite || "Not available";
-          classEl.textContent = row.dataset["class"];
+          eligibilityEl.textContent = row.dataset.eligibility;
           deadlineEl.textContent = row.dataset.deadlineDisplay;
           stipendEl.textContent = "$" + row.dataset.stipend;
           if (applyEl) {
             applyEl.href = "fellowships/apply/" + row.dataset.fellowshipId;
+            applyEl.hidden = row.dataset.eligible !== "true" || row.dataset.applied === "true";
           }
           modal.classList.add("open");
           document.body.classList.add("modal-open");

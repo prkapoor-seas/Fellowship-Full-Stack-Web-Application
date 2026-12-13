@@ -76,3 +76,38 @@ def test_post_swallows_network_errors(monkeypatch):
         lambda *args, **kwargs: (_ for _ in ()).throw(OSError("offline")),
     )
     analytics_client._post("http://analytics/events", b"{}")
+
+
+def test_registers_genai_approaches_with_analytics(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        analytics_client,
+        "_post_json",
+        lambda url, value: captured.update(url=url, value=value) or {"approaches": []},
+    )
+
+    result = analytics_client.register_genai_approaches([
+        {"id": "structured", "name": "Structured", "prompt_version": "v1"}
+    ])
+
+    assert captured["url"].endswith("/genai/approaches")
+    assert captured["value"]["approaches"][0]["id"] == "structured"
+    assert result == {"approaches": []}
+
+
+def test_records_genai_preference_synchronously(monkeypatch):
+    captured = {}
+    monkeypatch.setattr(
+        analytics_client,
+        "_post_json",
+        lambda url, value: captured.update(url=url, value=value) or {"recorded": True},
+    )
+
+    assert analytics_client.record_genai_preference("cmp-1", "a", "b", "a") is True
+    assert captured["url"].endswith("/genai/preferences")
+    assert captured["value"]["preferred"] == "a"
+
+
+def test_genai_preference_returns_false_when_analytics_is_unavailable(monkeypatch):
+    monkeypatch.setattr(analytics_client, "_post_json", lambda *args: None)
+    assert analytics_client.record_genai_preference("cmp-1", "a", "b", "a") is False

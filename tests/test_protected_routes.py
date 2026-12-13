@@ -168,6 +168,42 @@ class _FellowshipForInsights:
     def get_lab_website(self): return "https://example.edu"
 
 
+class _FellowshipForApplication(_FellowshipForInsights):
+    def get_faculty_name(self): return "Test Faculty"
+    def get_formatted_deadline(self): return "Jan 31, 2027"
+    def get_stipend(self): return 5000
+    def get_minimum_eligibility(self): return "Senior"
+
+
+def test_ineligible_student_cannot_open_or_submit_application(client, monkeypatch):
+    _login(client, monkeypatch, "student")
+    monkeypatch.setattr(
+        fellowship, "get_fellowship_by_id", lambda fellowship_id: _FellowshipForApplication()
+    )
+    monkeypatch.setattr(fellowship, "get_eligible_fellowship_ids", lambda net_id: [])
+
+    for method in (client.get, client.post):
+        response = method("/fellowships/apply/10")
+        assert response.status_code == 302
+        assert response.headers["Location"].endswith("/fellowships")
+    with client.session_transaction() as session:
+        assert any("minimum eligibility" in message for _, message in session["_flashes"])
+
+
+def test_eligible_student_can_open_application(client, monkeypatch):
+    _login(client, monkeypatch, "student")
+    monkeypatch.setattr(
+        fellowship, "get_fellowship_by_id", lambda fellowship_id: _FellowshipForApplication()
+    )
+    monkeypatch.setattr(fellowship, "get_eligible_fellowship_ids", lambda net_id: [10])
+    monkeypatch.setattr(fellowship, "get_student_applications", lambda net_id: [])
+    monkeypatch.setattr(fellowship, "get_student_resume", lambda net_id: None)
+
+    response = client.get("/fellowships/apply/10")
+    assert response.status_code == 200
+    assert b"Minimum eligibility" in response.data
+
+
 def test_faculty_insights_cache_hit_skips_ai_and_rate_limit(client, monkeypatch):
     _login(client, monkeypatch, "faculty")
     monkeypatch.setattr(

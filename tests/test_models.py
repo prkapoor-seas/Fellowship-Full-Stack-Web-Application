@@ -8,6 +8,7 @@ from Users import (
     Labs,
     Users,
     format_class_years,
+    format_minimum_eligibility,
     format_deadline,
     format_timestamp,
 )
@@ -43,6 +44,8 @@ def test_format_class_years_handles_empty_unknown_and_minimum():
     assert format_class_years(None) == ""
     assert format_class_years("Postdoc") == "Postdoc"
     assert format_class_years("2027") == "Junior,Senior,Master’s"
+    assert format_minimum_eligibility("2027") == "Junior"
+    assert format_minimum_eligibility(None) == "Not specified"
 
 
 def test_user_and_auth_user_serialization():
@@ -65,6 +68,7 @@ def test_faculty_and_lab_accessors():
 def test_fellowship_formats_legacy_years_and_deadline():
     fellowship = Fellowship(1, "Research", "Lab", "Faculty", "2027", "Desc", "2026-02-04", 5000, 3, "https://lab")
     assert fellowship.get_class_years() == "Junior,Senior,Master’s"
+    assert fellowship.get_minimum_eligibility() == "Junior"
     assert fellowship.get_formatted_deadline() == "Feb 4, 2026"
     assert fellowship.to_dict()["application_count"] == 3
 

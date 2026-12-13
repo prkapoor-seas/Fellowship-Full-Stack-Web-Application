@@ -17,45 +17,35 @@ Run locally:   python -m analytics.app        (or: gunicorn analytics.app:app)
 
 import os
 from datetime import datetime
-from html import escape
-
-from flask import Flask, jsonify, request
+from flask import Flask, jsonify, render_template, request
 
 from analytics import assign, store
 
 app = Flask(__name__)
 
-_DASH_ROW = """
-    <tr><td>{variant}</td><td>{impressions}</td><td>{actions}</td>
-        <td>{rate:.1%}</td></tr>"""
-
-
 @app.get("/")
 def dashboard():
-    """Human-readable overview of every running test and its live metrics."""
-    sections = []
+    """Professional overview of experiments and GenAI approach rankings."""
+    experiments = []
     for name in assign.load_tests():
-        rows = "".join(
-            _DASH_ROW.format(
-                variant=escape(str(r["variant"])),
-                impressions=r["impressions"],
-                actions=escape(", ".join(f"{k}={v}" for k, v in r["actions"].items()) or "-"),
-                rate=r["conversion_rate"],
-            )
-            for r in store.summarize(name)
-        )
-        sections.append(
-            f"<h2>{escape(name)}</h2><table border=1 cellpadding=6>"
-            f"<tr><th>variant</th><th>impressions</th><th>actions</th>"
-            f"<th>conv. rate</th></tr>{rows or '<tr><td colspan=4>no data yet</td></tr>'}</table>"
-        )
-    return (
-        "<title>Analytics service</title>"
-        "<h1>Analytics service</h1>"
-        "<p>A/B assignment + event store. Endpoints: "
-        "<code>/healthz</code> <code>/variant</code> <code>/variants</code> "
-        "<code>/events</code> <code>/metrics/&lt;test&gt;</code></p>"
-        + "".join(sections)
+        summary = store.summarize(name)
+        impressions = sum(row["impressions"] for row in summary)
+        actions = sum(sum(row["actions"].values()) for row in summary)
+        experiments.append({
+            "name": name,
+            "summary": summary,
+            "impressions": impressions,
+            "actions": actions,
+            "conversion_rate": actions / impressions if impressions else 0,
+        })
+    rankings = store.get_genai_rankings()
+    return render_template(
+        "dashboard.html",
+        overview=store.analytics_overview(),
+        experiments=experiments,
+        rankings=rankings,
+        elo_history=store.get_genai_history(),
+        generated_at=datetime.now().strftime("%b %d, %Y · %I:%M %p"),
     )
 
 
@@ -101,6 +91,60 @@ def events():
 @app.get("/metrics/<test>")
 def metrics(test):
     return jsonify(test=test, summary=store.summarize(test))
+
+
+@app.get("/genai/approaches")
+def genai_approaches():
+    return jsonify(approaches=store.get_genai_rankings())
+
+
+@app.post("/genai/approaches")
+def register_genai_approaches():
+    data = request.get_json(silent=True) or {}
+    approaches = data.get("approaches")
+    if not isinstance(approaches, list) or not approaches:
+        return jsonify(error="'approaches' must be a non-empty list"), 400
+    required = {"id", "name", "prompt_version"}
+    if any(not isinstance(item, dict) or not required <= item.keys() for item in approaches):
+        return jsonify(error="Each approach requires id, name, and prompt_version"), 400
+    if any(not all(str(item[key]).strip() for key in required) for item in approaches):
+        return jsonify(error="Approach fields cannot be empty"), 400
+    normalized = [
+        {key: str(item[key]).strip() for key in required}
+        for item in approaches
+    ]
+    return jsonify(approaches=store.register_genai_approaches(normalized)), 201
+
+
+@app.post("/genai/preferences")
+def record_genai_preference():
+    data = request.get_json(silent=True) or {}
+    comparison_id = str(data.get("comparison_id") or "").strip()
+    approach_a = str(data.get("approach_a") or "").strip()
+    approach_b = str(data.get("approach_b") or "").strip()
+    preferred = str(data.get("preferred") or "").strip()
+    if not comparison_id or not approach_a or not approach_b:
+        return jsonify(error="comparison_id, approach_a, and approach_b are required"), 400
+    if approach_a == approach_b:
+        return jsonify(error="Comparison approaches must be different"), 400
+    if preferred not in {approach_a, approach_b, "tie"}:
+        return jsonify(error="preferred must identify an approach or be 'tie'"), 400
+    try:
+        recorded, rankings = store.record_genai_preference(
+            comparison_id, approach_a, approach_b, preferred
+        )
+    except ValueError as exc:
+        return jsonify(error=str(exc)), 400
+    return jsonify(recorded=recorded, approaches=rankings), 201 if recorded else 200
+
+
+@app.get("/genai/preferences")
+def genai_preferences():
+    try:
+        limit = min(max(int(request.args.get("limit", 10)), 1), 100)
+    except ValueError:
+        return jsonify(error="limit must be an integer"), 400
+    return jsonify(preferences=store.get_genai_history(limit))
 
 
 if __name__ == "__main__":

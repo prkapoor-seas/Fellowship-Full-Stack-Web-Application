@@ -57,6 +57,38 @@ def log_event(event, test_name, visitor_id, variant=None):
     ).start()
 
 
+def register_genai_approaches(approaches):
+    """Register approach metadata with Analytics, preserving existing ratings."""
+    return _post_json(
+        f"{ANALYTICS_URL}/genai/approaches", {"approaches": approaches}
+    )
+
+
+def record_genai_preference(comparison_id, approach_a, approach_b, preferred):
+    """Synchronously record one Elo outcome; return False if Analytics is down."""
+    result = _post_json(f"{ANALYTICS_URL}/genai/preferences", {
+        "comparison_id": comparison_id,
+        "approach_a": approach_a,
+        "approach_b": approach_b,
+        "preferred": preferred,
+    })
+    return bool(result and (result.get("recorded") or result.get("recorded") is False))
+
+
+def _post_json(url, value):
+    try:
+        req = urllib.request.Request(
+            url,
+            data=json.dumps(value).encode(),
+            headers={"Content-Type": "application/json"},
+            method="POST",
+        )
+        with urllib.request.urlopen(req, timeout=_TIMEOUT) as response:
+            return json.loads(response.read())
+    except Exception:
+        return None
+
+
 def _post(url, payload):
     try:
         req = urllib.request.Request(

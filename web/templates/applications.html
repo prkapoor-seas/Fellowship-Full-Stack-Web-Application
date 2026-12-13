@@ -79,7 +79,7 @@
             <th class="col-title">Fellowship Name</th>
             <th>Lab Name</th>
             <th>Faculty Name</th>
-            <th>Class Years</th>
+            <th>Minimum Eligibility</th>
             <th>Deadline</th>
             <th>Stipend</th>
             <th>Status</th>
@@ -93,7 +93,7 @@
             <td class="col-title">{{ app.get_fellowship_name() }}</td>
             <td>{{ app.get_lab_name() }}</td>
             <td>{{ app.get_faculty_name() }}</td>
-            <td>{{ app.get_class_years().replace(",", "<br />")|safe }}</td>
+            <td>{{ app.get_minimum_eligibility() }}</td>
             <td class="table-nowrap">{{ app.get_formatted_deadline() }}</td>
             <td class="table-nowrap">${{ app.get_stipend() }}</td>
             <td><span class="status-badge status-badge--{{ app.get_status() }}">{{ app.get_status()|title }}</span></td>

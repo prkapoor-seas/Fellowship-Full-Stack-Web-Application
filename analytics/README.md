@@ -25,6 +25,15 @@ concurrently.
 | GET  | `/variants?visitor=<id>` | `{test: variant}` for every test |
 | POST | `/events` | Record an event `{event, test, visitor, variant?, timestamp?}` |
 | GET  | `/metrics/<test>` | Per-variant impressions / actions / conversion rate |
+| POST | `/genai/approaches` | Register versioned GenAI approaches without resetting ratings |
+| GET | `/genai/approaches` | List approaches ranked by Elo score |
+| POST | `/genai/preferences` | Record an idempotent pairwise preference and update Elo |
+| GET | `/genai/preferences?limit=10` | Retrieve recent Elo outcomes |
+
+The analytics dashboard at `/` combines A/B metrics with the GenAI approach
+leaderboard and recent preference audit trail. Elo ratings start at 1500 and
+use a K-factor of 32. A unique `comparison_id` guarantees that a preference is
+applied no more than once.
 
 Variant assignment is stateless: `sha256(visitor_id:test) % len(variants)`.
 Same visitor + test always maps to the same variant, no storage required.

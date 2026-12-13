@@ -21,6 +21,7 @@ from contextlib import closing
 from datetime import datetime
 from sqlite3 import connect
 import os
+import math
 
 DB_FILE = os.environ.get(
     "AB_DB_PATH", os.path.join(os.path.dirname(__file__), "ab_events.sqlite")
@@ -120,3 +121,163 @@ def summarize(test_name):
         )
 
     return sorted(variants.values(), key=lambda e: (e["variant"] is None, e["variant"]))
+
+
+def analytics_overview():
+    """Return top-level event-store figures for the dashboard."""
+    _init_db()
+    with closing(connect(DB_FILE)) as conn:
+        row = conn.execute('''
+            SELECT COUNT(*), COUNT(DISTINCT test), COUNT(DISTINCT visitor),
+                   MAX(created_at)
+            FROM ab_events
+        ''').fetchone()
+    return {
+        "events": row[0] or 0,
+        "tests": row[1] or 0,
+        "visitors": row[2] or 0,
+        "last_event_at": row[3],
+    }
+
+
+def register_genai_approaches(approaches):
+    """Register versioned GenAI approaches without resetting their ratings."""
+    _init_db()
+    with closing(connect(DB_FILE, timeout=10.0)) as conn:
+        for approach in approaches:
+            conn.execute('''
+                INSERT INTO genai_approach_ratings
+                    (approach_id, display_name, prompt_version)
+                VALUES (?, ?, ?)
+                ON CONFLICT(approach_id) DO UPDATE SET
+                    display_name = excluded.display_name,
+                    prompt_version = excluded.prompt_version,
+                    updated_at = datetime('now')
+            ''', (
+                approach["id"], approach["name"], approach["prompt_version"]
+            ))
+        conn.commit()
+    return get_genai_rankings()
+
+
+def get_genai_rankings():
+    """Return GenAI approaches ordered by current Elo rating."""
+    _init_db()
+    with closing(connect(DB_FILE)) as conn:
+        rows = conn.execute('''
+            SELECT approach_id, display_name, prompt_version, rating,
+                   wins, losses, ties, comparisons, updated_at
+            FROM genai_approach_ratings
+            ORDER BY rating DESC, comparisons DESC, approach_id ASC
+        ''').fetchall()
+    return [
+        {
+            "approach_id": row[0],
+            "display_name": row[1],
+            "prompt_version": row[2],
+            "rating": round(row[3], 2),
+            "wins": row[4],
+            "losses": row[5],
+            "ties": row[6],
+            "comparisons": row[7],
+            "updated_at": row[8],
+        }
+        for row in rows
+    ]
+
+
+def get_genai_history(limit=10):
+    """Return recent pairwise outcomes for dashboard auditing."""
+    _init_db()
+    with closing(connect(DB_FILE)) as conn:
+        rows = conn.execute('''
+            SELECT comparison_id, approach_a, approach_b, preferred,
+                   rating_a_after - rating_a_before,
+                   rating_b_after - rating_b_before,
+                   created_at
+            FROM genai_elo_events
+            ORDER BY id DESC
+            LIMIT ?
+        ''', (limit,)).fetchall()
+    return [
+        {
+            "comparison_id": row[0],
+            "approach_a": row[1],
+            "approach_b": row[2],
+            "preferred": row[3],
+            "delta_a": round(row[4], 2),
+            "delta_b": round(row[5], 2),
+            "created_at": row[6],
+        }
+        for row in rows
+    ]
+
+
+def record_genai_preference(comparison_id, approach_a, approach_b, preferred, k=32):
+    """Record one preference and update both Elo ratings atomically.
+
+    Returns ``(recorded, rankings)``. Reusing a comparison ID is idempotent and
+    never updates ratings a second time.
+    """
+    _init_db()
+    with closing(connect(DB_FILE, timeout=10.0)) as conn:
+        conn.execute("PRAGMA busy_timeout = 10000")
+        conn.execute("BEGIN IMMEDIATE")
+        existing = conn.execute(
+            "SELECT 1 FROM genai_elo_events WHERE comparison_id = ?",
+            (comparison_id,),
+        ).fetchone()
+        if existing:
+            conn.commit()
+            return False, get_genai_rankings()
+
+        rows = conn.execute('''
+            SELECT approach_id, rating
+            FROM genai_approach_ratings
+            WHERE approach_id IN (?, ?)
+        ''', (approach_a, approach_b)).fetchall()
+        ratings = dict(rows)
+        if len(ratings) != 2:
+            conn.rollback()
+            raise ValueError("Both approaches must be registered before voting")
+
+        rating_a = ratings[approach_a]
+        rating_b = ratings[approach_b]
+        expected_a = 1 / (1 + math.pow(10, (rating_b - rating_a) / 400))
+        expected_b = 1 - expected_a
+        score_a = 0.5 if preferred == "tie" else float(preferred == approach_a)
+        score_b = 1 - score_a
+        new_a = rating_a + k * (score_a - expected_a)
+        new_b = rating_b + k * (score_b - expected_b)
+
+        if preferred == "tie":
+            outcome_a = outcome_b = (0, 0, 1)
+        elif preferred == approach_a:
+            outcome_a, outcome_b = (1, 0, 0), (0, 1, 0)
+        else:
+            outcome_a, outcome_b = (0, 1, 0), (1, 0, 0)
+
+        for approach_id, rating, outcome in (
+            (approach_a, new_a, outcome_a),
+            (approach_b, new_b, outcome_b),
+        ):
+            conn.execute('''
+                UPDATE genai_approach_ratings
+                SET rating = ?, wins = wins + ?, losses = losses + ?,
+                    ties = ties + ?, comparisons = comparisons + 1,
+                    updated_at = datetime('now')
+                WHERE approach_id = ?
+            ''', (rating, *outcome, approach_id))
+
+        conn.execute('''
+            INSERT INTO genai_elo_events
+                (comparison_id, approach_a, approach_b, preferred,
+                 rating_a_before, rating_b_before, rating_a_after, rating_b_after)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            comparison_id, approach_a, approach_b, preferred,
+            rating_a, rating_b, new_a, new_b,
+        ))
+        conn.commit()
+
+    return True, get_genai_rankings()

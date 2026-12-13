@@ -88,7 +88,7 @@
 
         <div class="faculty-fellowship-summary">
           <div><span>Deadline</span><strong>{{ item.fellowship.get_formatted_deadline() }}</strong></div>
-          <div><span>Eligible class years</span><strong>{{ item.fellowship.get_class_years().replace(",", ", ") }}</strong></div>
+          <div><span>Minimum eligibility</span><strong>{{ item.fellowship.get_minimum_eligibility() }}</strong></div>
           <div><span>Review tools</span><strong>Résumé and AI Insights</strong></div>
         </div>
 

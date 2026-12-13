@@ -1,0 +1,122 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>LabsAtYale Analytics</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='dashboard.css') }}" />
+  </head>
+  <body>
+    <header class="topbar">
+      <div>
+        <p class="product-name">LabsAtYale</p>
+        <p class="product-area">Analytics</p>
+      </div>
+      <div class="service-status"><span></span> Service operational</div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">Experiment intelligence</p>
+          <h1>Analytics overview</h1>
+          <p class="hero-copy">Monitor product experiments and compare GenAI fellowship-description approaches.</p>
+        </div>
+        <p class="updated">Updated {{ generated_at }}</p>
+      </section>
+
+      <section class="stat-grid" aria-label="Analytics summary">
+        <article class="stat-card">
+          <span>Total events</span><strong>{{ "{:,}".format(overview.events) }}</strong>
+          <small>Recorded interactions</small>
+        </article>
+        <article class="stat-card">
+          <span>Active tests</span><strong>{{ overview.tests }}</strong>
+          <small>Experiments with traffic</small>
+        </article>
+        <article class="stat-card">
+          <span>Unique visitors</span><strong>{{ "{:,}".format(overview.visitors) }}</strong>
+          <small>Anonymous participants</small>
+        </article>
+        <article class="stat-card">
+          <span>GenAI approaches</span><strong>{{ rankings|length }}</strong>
+          <small>Tracked by Elo rating</small>
+        </article>
+      </section>
+
+      <section class="section-heading">
+        <div><p class="eyebrow">GenAI evaluation</p><h2>Approach leaderboard</h2></div>
+        <a href="{{ url_for('genai_approaches') }}">View JSON API</a>
+      </section>
+
+      <section class="panel leaderboard-panel">
+        {% if rankings %}
+        <div class="table-wrap">
+          <table>
+            <thead><tr><th>Rank</th><th>Approach</th><th>Elo rating</th><th>Record</th><th>Comparisons</th><th>Prompt</th></tr></thead>
+            <tbody>
+              {% for approach in rankings %}
+              <tr>
+                <td><span class="rank rank-{{ loop.index }}">{{ loop.index }}</span></td>
+                <td><strong>{{ approach.display_name }}</strong><small>{{ approach.approach_id }}</small></td>
+                <td><span class="rating">{{ "%.1f"|format(approach.rating) }}</span></td>
+                <td><span class="win">{{ approach.wins }}W</span> · <span class="loss">{{ approach.losses }}L</span> · {{ approach.ties }}T</td>
+                <td>{{ approach.comparisons }}</td>
+                <td><code>{{ approach.prompt_version }}</code></td>
+              </tr>
+              {% endfor %}
+            </tbody>
+          </table>
+        </div>
+        {% else %}
+        <div class="empty-state"><span>AI</span><h3>No approaches registered yet</h3><p>Ratings will appear after the fellowship-generation approaches are registered.</p></div>
+        {% endif %}
+      </section>
+
+      <div class="two-column">
+        <section>
+          <div class="section-heading compact"><div><p class="eyebrow">Product experiments</p><h2>A/B performance</h2></div></div>
+          {% if experiments %}
+            {% for experiment in experiments %}
+            <article class="panel experiment-card">
+              <div class="card-header">
+                <div><h3>{{ experiment.name }}</h3><p>{{ experiment.impressions }} impressions · {{ experiment.actions }} actions</p></div>
+                <div class="conversion"><strong>{{ "%.1f%%"|format(experiment.conversion_rate * 100) }}</strong><span>overall conversion</span></div>
+              </div>
+              <div class="table-wrap">
+                <table>
+                  <thead><tr><th>Variant</th><th>Impressions</th><th>Actions</th><th>Conversion</th></tr></thead>
+                  <tbody>
+                    {% for row in experiment.summary %}
+                    <tr>
+                      <td><span class="variant">{{ row.variant or "Unassigned" }}</span></td>
+                      <td>{{ row.impressions }}</td>
+                      <td>{% if row.actions %}{% for event, count in row.actions.items() %}<span class="action-chip">{{ event }} · {{ count }}</span>{% endfor %}{% else %}<span class="muted">No actions</span>{% endif %}</td>
+                      <td>{{ "%.1f%%"|format(row.conversion_rate * 100) }}</td>
+                    </tr>
+                    {% else %}<tr><td colspan="4" class="muted center">No experiment data yet</td></tr>{% endfor %}
+                  </tbody>
+                </table>
+              </div>
+            </article>
+            {% endfor %}
+          {% else %}<div class="panel empty-state"><h3>No experiments configured</h3></div>{% endif %}
+        </section>
+
+        <section>
+          <div class="section-heading compact"><div><p class="eyebrow">Audit trail</p><h2>Recent preferences</h2></div></div>
+          <div class="panel activity-panel">
+            {% for event in elo_history %}
+            <article class="activity-item">
+              <div class="activity-icon">{{ loop.index }}</div>
+              <div><strong>{{ event.preferred if event.preferred != "tie" else "Tie" }}</strong><p>{{ event.approach_a }} vs {{ event.approach_b }}</p><small>{{ event.created_at }} · Δ {{ "%+.1f"|format(event.delta_a) }} / {{ "%+.1f"|format(event.delta_b) }}</small></div>
+            </article>
+            {% else %}<div class="empty-state small"><h3>No preferences recorded</h3><p>Pairwise faculty choices will appear here.</p></div>{% endfor %}
+          </div>
+        </section>
+      </div>
+    </main>
+
+    <footer><span>LabsAtYale Analytics Service</span><a href="{{ url_for('healthz') }}">Health</a><a href="{{ url_for('variants') }}">Variants API</a></footer>
+  </body>
+</html>

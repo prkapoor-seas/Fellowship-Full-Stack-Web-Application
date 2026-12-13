@@ -30,6 +30,19 @@ def _ensure_ai_usage_tables(conn):
         );
         CREATE INDEX IF NOT EXISTS idx_ai_rate_user_operation_time
             ON ai_rate_events(user_net_id, operation, created_at);
+        CREATE TABLE IF NOT EXISTS genai_description_comparisons (
+            comparison_id TEXT PRIMARY KEY,
+            faculty_net_id TEXT NOT NULL,
+            approach_a TEXT NOT NULL,
+            approach_b TEXT NOT NULL,
+            description_a TEXT NOT NULL,
+            description_b TEXT NOT NULL,
+            preferred TEXT,
+            created_at INTEGER NOT NULL,
+            voted_at INTEGER
+        );
+        CREATE INDEX IF NOT EXISTS idx_genai_comparison_faculty
+            ON genai_description_comparisons(faculty_net_id, created_at DESC);
     ''')
 
 
@@ -91,6 +104,60 @@ def consume_ai_rate_limit(user_net_id, operation, limit, window_seconds):
         ''', (user_net_id, operation, now))
         conn.commit()
     return True, 0
+
+
+def create_description_comparison(
+    comparison_id, faculty_net_id, approach_a, approach_b,
+    description_a, description_b,
+):
+    """Persist the hidden approach-to-screen-slot mapping for one comparison."""
+    with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
+        _ensure_ai_usage_tables(conn)
+        conn.execute('''
+            INSERT INTO genai_description_comparisons
+                (comparison_id, faculty_net_id, approach_a, approach_b,
+                 description_a, description_b, created_at)
+            VALUES (?, ?, ?, ?, ?, ?, ?)
+        ''', (
+            comparison_id, faculty_net_id, approach_a, approach_b,
+            description_a, description_b, int(time.time()),
+        ))
+        conn.commit()
+
+
+def get_description_comparison(comparison_id, faculty_net_id):
+    """Return a comparison only to the faculty member who created it."""
+    with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
+        _ensure_ai_usage_tables(conn)
+        row = conn.execute('''
+            SELECT comparison_id, approach_a, approach_b, description_a,
+                   description_b, preferred
+            FROM genai_description_comparisons
+            WHERE comparison_id = ? AND faculty_net_id = ?
+        ''', (comparison_id, faculty_net_id)).fetchone()
+    if not row:
+        return None
+    return {
+        "comparison_id": row[0],
+        "approach_a": row[1],
+        "approach_b": row[2],
+        "description_a": row[3],
+        "description_b": row[4],
+        "preferred": row[5],
+    }
+
+
+def mark_description_preference(comparison_id, faculty_net_id, preferred):
+    """Finalize a comparison vote once, after Analytics accepts the outcome."""
+    with closing(connect(_DATABASE_URL, timeout=10.0)) as conn:
+        _ensure_ai_usage_tables(conn)
+        cur = conn.execute('''
+            UPDATE genai_description_comparisons
+            SET preferred = ?, voted_at = ?
+            WHERE comparison_id = ? AND faculty_net_id = ? AND preferred IS NULL
+        ''', (preferred, int(time.time()), comparison_id, faculty_net_id))
+        conn.commit()
+        return cur.rowcount == 1
 
 """
 Database access module for Labs at Yale.
