@@ -75,12 +75,16 @@ body {
   white-space: nowrap;
 }
 
-.application-message-link {
-  display: inline-flex;
-  align-items: center;
-  gap: 0.4rem;
-  font-weight: 700;
+.application-message-button {
+  padding: 6px 12px;
+  border-radius: var(--radius-sm);
+  font-size: 12px;
   white-space: nowrap;
+}
+
+.applications-table-actions .inline-form {
+  display: block;
+  margin-top: 4px;
 }
 
 @media (max-width: 760px) {
@@ -573,6 +577,11 @@ h3 {
 
 .result-table a.btn-primary {
   color: #fff;
+}
+
+.result-table a.application-message-button {
+  color: #fff;
+  text-decoration: none;
 }
 
 @media (max-width: 760px) {

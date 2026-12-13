@@ -55,9 +55,8 @@
             <td class="table-nowrap">${{ app.get_stipend() }}</td>
             <td><span class="status-badge status-badge--{{ app.get_status() }}">{{ app.get_status()|title }}</span></td>
             <td class="table-nowrap">{{ app.get_formatted_applied_at() }}</td>
-            <td class="table-action-cell">
-              <a class="application-message-link" href="{{ url_for('application_messages', application_id=app.get_application_id()) }}">
-                <span aria-hidden="true">✉</span>
+            <td class="table-action-cell applications-table-actions">
+              <a class="btn btn--primary application-message-button" href="{{ url_for('application_messages', application_id=app.get_application_id()) }}">
                 {{ 'View conversation (closed)' if app.get_status() == 'rejected' else 'Message faculty' }}
               </a>
               {% if app.get_status() == 'applied' %}
