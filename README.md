@@ -147,6 +147,12 @@ send email to faculty; faculty messages to students use the existing mailer.
 4. Log in as faculty, open **Messages** and an applicant thread, and click
    **Connect Google Calendar**. Students do not need Google accounts connected.
 
+If **Find available times** says the Google Calendar API is disabled, enable
+**Google Calendar API** in the same Google Cloud project that owns your OAuth
+client. Wait a few minutes for Google to apply the change, then try again.
+Entering dates manually searches Calendar without calling Gemini; a scheduling
+request without dates uses Gemini to interpret the date window.
+
 The web container only receives the OAuth client configuration; encrypted
 refresh tokens are stored in PostgreSQL. This local callback uses HTTP only for
 localhost testing. A hosted deployment needs an HTTPS redirect URI registered

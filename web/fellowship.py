@@ -829,11 +829,11 @@ def preview_interview_offer(application_id):
     instruction = request.form.get('instruction', '')[:500]
     try:
         use_ai = False
-        if os.environ.get('GEMINI_API_KEY'):
-            use_ai, _ = consume_ai_rate_limit(
-                current_user.net_id, 'calendar_offer_draft',
-                *AI_RATE_LIMITS['calendar_offer_draft'])
         if instruction and not start_date and not end_date:
+            if os.environ.get('GEMINI_API_KEY'):
+                use_ai, _ = consume_ai_rate_limit(
+                    current_user.net_id, 'calendar_offer_draft',
+                    *AI_RATE_LIMITS['calendar_offer_draft'])
             if not use_ai:
                 raise calendar_agent.CalendarError('AI scheduling is unavailable or rate limited. Choose the dates manually.')
             start_date, end_date, duration = calendar_agent.interpret_request(

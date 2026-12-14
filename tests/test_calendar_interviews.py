@@ -4,6 +4,7 @@ import time
 from cryptography.fernet import Fernet
 from google import genai
 import json
+import requests
 
 import calendar_agent
 import calendar_store
@@ -37,7 +38,7 @@ def test_ai_request_produces_validated_search_window(monkeypatch):
     class FakeClient:
         models = FakeModels()
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
-    monkeypatch.setattr(genai, 'Client', lambda api_key: FakeClient())
+    monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
     assert calendar_agent.interpret_request('offer 30-minute interviews tomorrow',
                                              'America/New_York') == (
         first.isoformat(), first.isoformat(), 30)
@@ -85,6 +86,56 @@ def test_google_requests_use_freebusy_and_invite_updates(monkeypatch):
     assert calls[0][1].endswith('/freeBusy')
     assert calls[1][2]['params']['sendUpdates'] == 'all'
     assert calls[1][2]['json']['attendees'][0]['email'] == 'student@example.com'
+
+
+def test_disabled_calendar_api_gives_actionable_error(monkeypatch):
+    class Response:
+        status_code = 403
+
+        def raise_for_status(self):
+            raise requests.HTTPError('403')
+
+        def json(self):
+            return {'error': {'errors': [{'reason': 'accessNotConfigured'}]}}
+
+    monkeypatch.setattr(calendar_agent.requests, 'request', lambda *args, **kwargs: Response())
+    start = datetime.now(timezone.utc)
+    try:
+        calendar_agent.busy_periods('access', start, start + timedelta(days=1))
+    except calendar_agent.CalendarError as error:
+        assert 'Enable Google Calendar API' in str(error)
+    else:
+        raise AssertionError('A disabled API must not look like an empty calendar')
+
+
+def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
+    path = tmp_path / 'manual-interviews.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    monkeypatch.setattr(fellowship, 'consume_ai_rate_limit',
+                        lambda *args: (_ for _ in ()).throw(AssertionError('AI rate limit used')))
+    monkeypatch.setattr(calendar_agent, 'draft_offer',
+                        lambda *args, **kwargs: 'Template draft' if kwargs['use_ai'] is False
+                        else (_ for _ in ()).throw(AssertionError('AI draft used')))
+    calendar_store.save_connection('faculty1', 'encrypted-token')
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    response = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '30',
+        'zone_name': 'America/New_York', 'instruction': 'early if possible',
+    })
+    assert response.status_code == 200
+    assert b'Template draft' in response.data
 
 
 def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypatch):

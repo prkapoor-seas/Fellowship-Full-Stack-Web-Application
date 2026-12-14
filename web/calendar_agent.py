@@ -76,6 +76,23 @@ def _request(method, path, token, **kwargs):
                                     timeout=15, **kwargs)
         response.raise_for_status()
         return response.json()
+    except requests.HTTPError as exc:
+        try:
+            error = response.json().get('error', {})
+            reasons = {item.get('reason') for item in error.get('errors', [])}
+        except (ValueError, AttributeError, TypeError):
+            reasons = set()
+        if response.status_code == 403 and 'accessNotConfigured' in reasons:
+            raise CalendarError(
+                'Google Calendar API is disabled for this OAuth project. '
+                'Enable Google Calendar API in Google Cloud, then try again.'
+            ) from exc
+        if response.status_code in (401, 403):
+            raise CalendarError(
+                'Google Calendar denied access. Check the Calendar API and permissions, '
+                'then reconnect your Google Calendar.'
+            ) from exc
+        raise CalendarError('Google Calendar could not complete this request. Please try again.') from exc
     except (requests.RequestException, ValueError) as exc:
         raise CalendarError('Google Calendar could not complete this request. Please try again.') from exc
 
@@ -149,7 +166,11 @@ def interpret_request(instruction, zone_name):
         today = datetime.now(ZoneInfo(zone_name)).date()
         from google import genai
         from google.genai import types
-        response = genai.Client(api_key=os.environ['GEMINI_API_KEY']).models.generate_content(
+        response = genai.Client(
+            api_key=os.environ['GEMINI_API_KEY'],
+            http_options=types.HttpOptions(
+                timeout=8000, retry_options=types.HttpRetryOptions(attempts=1)),
+        ).models.generate_content(
             model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
             config=types.GenerateContentConfig(
                 response_mime_type='application/json', temperature=0.1,
@@ -179,7 +200,12 @@ def draft_offer(fellowship_name, slots, zone_name, instruction='', use_ai=True):
     if use_ai and os.environ.get('GEMINI_API_KEY'):
         try:
             from google import genai
-            response = genai.Client(api_key=os.environ['GEMINI_API_KEY']).models.generate_content(
+            from google.genai import types
+            response = genai.Client(
+                api_key=os.environ['GEMINI_API_KEY'],
+                http_options=types.HttpOptions(
+                    timeout=6000, retry_options=types.HttpRetryOptions(attempts=1)),
+            ).models.generate_content(
                 model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
                 contents=('Write one brief, professional sentence inviting a student to interview. '
                           'Do not include dates, times, links, promises, or facts not supplied. '
