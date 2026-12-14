@@ -107,6 +107,108 @@ by default for public repositories. It runs the summary script from the trusted
 default branch and never executes PR code with the Gemini key or write token.
 Workflow changes take effect after they are merged into the default branch.
 
+## Interview calendar assistant (Docker Compose)
+
+Faculty can connect their own Google Calendar from an application message thread.
+The assistant checks FreeBusy across personal and shared calendars on that Google account
+(excluding Google's built-in holiday subscriptions, which do not expose FreeBusy),
+spreads the requested number of interview times (up to ten) across the
+selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
+offer. Faculty must approve the offer. The student chooses a slot in the same
+thread; the app rechecks availability and creates a private, busy Google event
+with a student invitation. Rejected applications cannot offer or book times.
+Only one offer can be open at a time. Students can decline all proposed times
+and leave an optional note; faculty see this in Messages and can propose new
+times. After a student books an interview, the assistant stops offering more
+meetings for that application. New searches use US time zones (Eastern,
+Central, Mountain, or Pacific). Existing booked times still display in their
+original time zone. Decline notifications appear in Messages; they are not
+emailed to faculty.
+If Google creates an event but the app does not receive a confirmation, the
+student can resume the booking after one minute; the app checks for the event
+before trying to create it again.
+With `GEMINI_API_KEY`, the LLM can also interpret a request such as "offer
+five 30-minute interviews next week" into a rolling date window from today
+through seven days from today, and drafts the invitation.
+An explicit start such as “starting December 15” narrows that window, so no
+times are suggested before the stated day.
+The request is validated before Calendar is queried; availability,
+authorization, and booking are deterministic backend operations. New AI
+scheduling requests are limited to fifteen per faculty member per hour.
+Repeated requests with the same wording, time zone, and interview length reuse
+the cached interpretation and, when slots are unchanged, the draft. Google
+Calendar availability is checked again each time. Without Gemini, faculty can
+enter dates manually and the assistant uses a plain invitation template.
+Leaving both dates and the scheduling request blank searches the next seven
+days. A custom first and last day can span at most 14 days; invalid entries
+remain in the form so the faculty member can correct them.
+The faculty assistant presents the scheduling request first, keeps exact dates
+in an expandable section, and shows an editable offer with the interview length
+and available times before anything is sent to the student.
+Student replies still do not
+send email to faculty; faculty messages to students use the existing mailer.
+When a student declines with a note naming available dates and hours, faculty
+can click **Analyze student availability** in the conversation. Gemini extracts
+the stated windows, and the backend offers only future weekday times within
+those windows and the faculty's 9 AM–5 PM schedule, excluding Google Busy
+periods. Explicit EST/EDT is treated as Eastern time. The interpreted windows
+and proposed slots appear for faculty review; no offer is sent automatically.
+The editable draft addresses the student by first name, acknowledges the
+declined times, and lists the revised slots and interview length.
+The interpretation is cached, while Google availability is checked on each
+preview. If no times remain, the assistant asks for more availability.
+
+1. In Google Cloud, enable the Google Calendar API, configure the OAuth consent
+   screen, and create a **Web application** OAuth client. Add
+   `http://localhost:8080/calendar/callback` as an authorized redirect URI.
+   If the app is in testing mode, add the faculty Google account as a test user.
+2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
+   `GOOGLE_OAUTH_REDIRECT_URI` in the gitignored `.env`. Generate a separate
+   encryption key with
+   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+   and set `CALENDAR_TOKEN_KEY`. Keep this key: changing it requires faculty to
+   reconnect their calendars. Never commit OAuth credentials or refresh tokens.
+3. Apply the migrations once to an existing Compose database:
+
+   ```bash
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/003_calendar_interviews.sql
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/004_interview_declines.sql
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/005_interview_cancellation.sql
+   docker compose up -d --build web
+   ```
+
+4. Log in as faculty, open **Messages** and an applicant thread, and click
+   **Connect Google Calendar**. Existing connections made before the
+   calendar-list permission was added must use **Reconnect Google Calendar**
+   once to grant that permission. Students do not need Google accounts
+   connected. Open offers are checked again against live availability when a
+   student views the conversation and when they book; newly busy choices are
+   hidden from the student.
+
+After booking, either participant can use **Cancel interview** in Messages.
+The organizer event is removed from Google Calendar and Google notifies its
+guests. Cancellation remains pending if Google cannot confirm it; use **Retry
+cancellation** before proposing new times. **Refresh calendar status** checks
+for an event deleted by faculty in Google Calendar or a student who declined
+its invitation. Opening the conversation checks too. Once cancellation is
+confirmed, the old interview stays in the history and faculty may propose a
+new offer. The application decision stays as it was. A student who only removes
+their personal copy of the event should cancel in Messages or decline the
+invitation so the organizer can detect it.
+
+If **Find available times** says the Google Calendar API is disabled, enable
+**Google Calendar API** in the same Google Cloud project that owns your OAuth
+client. Wait a few minutes for Google to apply the change, then try again.
+Entering dates manually searches Calendar without calling Gemini; a scheduling
+request without dates uses Gemini to interpret the date window.
+
+The web container only receives the OAuth client configuration; encrypted
+refresh tokens are stored in PostgreSQL. This local callback uses HTTP only for
+localhost testing. A hosted deployment needs an HTTPS redirect URI registered
+with Google and its own environment configuration. The PostgreSQL migration and
+configuration must be applied separately before deploying this feature to
+Minikube.
+
 ## Browser assistant
 
 The optional browser assistant uses Playwright's local Chromium, Browser Use,

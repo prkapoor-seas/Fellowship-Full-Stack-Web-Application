@@ -26,6 +26,7 @@
           <span>
             <strong>{{ item.fellowship_name }}</strong>
             <small>With {{ item.other_name }}</small>
+            {% if item.last_message_body and item.last_message_body.startswith('Interview times declined.') %}<small>Interview times declined · New options can be proposed</small>{% endif %}
           </span>
           <span class="status-badge status-badge--{{ item.status }}">{{ item.status|title }}</span>
         </a>

@@ -57,6 +57,7 @@ def _conversation(conn, application_id, user_net_id, lock=False):
         SELECT a.application_id, a.status, a.student_net_id,
                l.faculty_net_id, f.name AS fellowship_name, l.lab_name,
                student.first_name || ' ' || student.last_name AS student_name,
+               student.email AS student_email,
                faculty.first_name || ' ' || faculty.last_name AS faculty_name
         FROM applications a
         JOIN fellowships f ON f.fellowship_id = a.fellowship_id
@@ -96,7 +97,10 @@ def get_message_inbox(user_net_id):
                      ELSE student.first_name || ' ' || student.last_name
                    END AS other_name,
                    (SELECT MAX(message_id) FROM application_messages m
-                    WHERE m.application_id = a.application_id) AS last_message_id
+                    WHERE m.application_id = a.application_id) AS last_message_id,
+                   (SELECT m.body FROM application_messages m
+                     WHERE m.application_id = a.application_id
+                     ORDER BY m.message_id DESC LIMIT 1) AS last_message_body
             FROM applications a
             JOIN fellowships f ON f.fellowship_id = a.fellowship_id
             JOIN labs l ON l.lab_num = f.lab_num

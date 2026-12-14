@@ -9,6 +9,7 @@ from werkzeug.security import generate_password_hash
 
 from analytics import store
 import database
+import calendar_store
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -28,6 +29,13 @@ def postgres_databases(monkeypatch):
     for url, schema in ((web_url, 'web.sql'), (analytics_url, 'analytics.sql')):
         with psycopg.connect(url) as conn:
             conn.execute((ROOT / 'postgres' / 'schemas' / schema).read_text())
+            if schema == 'web.sql':
+                conn.execute((ROOT / 'postgres' / 'migrations' /
+                              '003_calendar_interviews.sql').read_text())
+                conn.execute((ROOT / 'postgres' / 'migrations' /
+                              '004_interview_declines.sql').read_text())
+                conn.execute((ROOT / 'postgres' / 'migrations' /
+                              '005_interview_cancellation.sql').read_text())
             tables = conn.execute('''SELECT tablename FROM pg_tables
                                      WHERE schemaname = 'public' ''').fetchall()
             for (table,) in tables:
@@ -73,6 +81,18 @@ def test_web_and_analytics_postgres_roundtrip(postgres_databases, client):
     faculty_message = database.create_application_message(1, 'faculty-test', 'Interview?')
     assert database.claim_next_message_email()['message_id'] == faculty_message
     database.finish_message_email(faculty_message, sent=True)
+    calendar_store.save_connection('faculty-test', 'encrypted-test-token')
+    assert calendar_store.get_connection('faculty-test') == 'encrypted-test-token'
+    slots = [{'start': '2030-01-02T14:00:00+00:00',
+              'end': '2030-01-02T14:30:00+00:00'}]
+    offer_id = calendar_store.create_offer(1, 'faculty-test', slots,
+                                           'America/New_York', 'Please interview')
+    assert calendar_store.offers_for_application(1, 'student-test')[0]['offer_id'] == offer_id
+    claim = calendar_store.claim_slot(1, offer_id, 'student-test', 0)
+    assert claim['student_email'] == 'student-test@example.org'
+    calendar_store.finish_booking(offer_id, offer_id)
+    assert calendar_store.offers_for_application(1, 'faculty-test')[0]['status'] == 'booked'
+    assert calendar_store.claim_slot(1, offer_id, 'student-test', 0) is None
     assert database.save_fellowship('student-test', 1)
     assert len(database.get_saved_fellowships('student-test')) == 1
     assert database.update_application_status(1, 'faculty-test', 'rejected')
