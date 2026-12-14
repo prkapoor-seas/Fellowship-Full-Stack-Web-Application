@@ -124,7 +124,7 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     monkeypatch.setattr(calendar_agent, 'draft_offer',
                         lambda *args, **kwargs: 'Template draft' if kwargs['use_ai'] is False
                         else (_ for _ in ()).throw(AssertionError('AI draft used')))
-    calendar_store.save_connection('faculty1', 'encrypted-token')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
     _login(client, monkeypatch, 'faculty1', 'faculty')
     first = date.today() + timedelta(days=1)
     while first.weekday() >= 5:
@@ -136,6 +136,30 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     })
     assert response.status_code == 200
     assert b'Template draft' in response.data
+
+
+def test_changed_encryption_key_prompts_faculty_to_reconnect(client, tmp_path, monkeypatch):
+    path = tmp_path / 'changed-key.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    encrypted = calendar_agent.cipher().encrypt(b'refresh').decode()
+    calendar_store.save_connection('faculty1', encrypted)
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    page = client.get('/messages/100')
+    assert b'Reconnect it to find interview times' in page.data
+    assert b'Connect Google Calendar' in page.data
+    assert b'Find available times' not in page.data
+    try:
+        calendar_agent.access_token(encrypted)
+    except calendar_agent.CalendarError as error:
+        assert 'current encryption key' in str(error)
+    else:
+        raise AssertionError('An unreadable refresh token must not be used')
 
 
 def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypatch):
@@ -151,7 +175,7 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Please choose a time.')
     created = []
     monkeypatch.setattr(calendar_agent, 'create_event', lambda *args: created.append(args) or {'id': args[1]})
-    calendar_store.save_connection('faculty1', 'encrypted-token')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
     token = _csrf(client)
@@ -165,15 +189,23 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     })
     assert preview.status_code == 200
     assert b'Review before sending' in preview.data
+    assert b'Proposed times' in preview.data
+    assert preview.data.count(b'class="interview-preview-slot"') >= 1
+    refreshed = client.get('/messages/100')
+    assert b'Proposed times' in refreshed.data
     sent = client.post('/messages/100/interviews/send', data={
         'csrf_token': token, 'body': 'Please choose a time.'})
     assert sent.status_code == 302
+    assert b'Proposed times' not in client.get('/messages/100').data
     offers = calendar_store.offers_for_application(100, 'faculty1')
     assert len(offers) == 1
     assert database.get_application_conversation(100, 'student1')['messages'][0]['email_status'] == 'pending'
 
     _login(client, monkeypatch, 'student1', 'student')
     student_token = _csrf(client)
+    student_page = client.get('/messages/100')
+    assert b'Available choices' in student_page.data
+    assert b'Choose this time' in student_page.data
     booked = client.post(f"/messages/100/interviews/{offers[0]['offer_id']}/book", data={
         'csrf_token': student_token, 'slot_index': '0'}, follow_redirects=True)
     assert booked.status_code == 200

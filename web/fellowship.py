@@ -738,13 +738,21 @@ def application_messages(application_id):
 
 
 def _render_application_messages(conversation, preview=None):
+    if preview is None and current_user.role == 'faculty':
+        stored = session.get('interview_preview')
+        if (stored and stored.get('application_id') == conversation['application_id']
+                and stored.get('faculty_net_id') == current_user.net_id
+                and datetime.now(timezone.utc).timestamp() - stored.get('created_at', 0) <= 900):
+            preview = stored
     offers = calendar_store.offers_for_application(
         conversation['application_id'], current_user.net_id)
-    connected = (current_user.role == 'faculty'
-                 and calendar_store.get_connection(current_user.net_id) is not None)
+    encrypted = (calendar_store.get_connection(current_user.net_id)
+                 if current_user.role == 'faculty' else None)
+    connected = bool(encrypted and calendar_agent.connection_readable(encrypted))
     return render_template('application_messages.html', conversation=conversation,
                            csrf_token=_message_csrf_token(), interview_offers=offers,
                            calendar_connected=connected,
+                           calendar_reconnect_required=bool(encrypted and not connected),
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
                            calendar_now=datetime.now(timezone.utc).isoformat(),
@@ -822,6 +830,7 @@ def preview_interview_offer(application_id):
     if not encrypted:
         flash('Connect Google Calendar first.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
+    session.pop('interview_preview', None)
     start_date = request.form.get('start_date', '')
     end_date = request.form.get('end_date', '')
     duration = request.form.get('duration', '30')
@@ -856,13 +865,10 @@ def preview_interview_offer(application_id):
     session['interview_preview'] = {'application_id': application_id,
                                     'faculty_net_id': current_user.net_id,
                                     'slots': slots, 'zone_name': zone_name,
-                                    'created_at': datetime.now(timezone.utc).timestamp()}
-    return _render_application_messages(conversation, preview={'slots': slots,
-                                                                  'zone_name': zone_name,
-                                                                  'start_date': start_date,
-                                                                  'end_date': end_date,
-                                                                  'duration': duration,
-                                                                  'draft': draft})
+                                    'created_at': datetime.now(timezone.utc).timestamp(),
+                                    'start_date': start_date, 'end_date': end_date,
+                                    'duration': duration, 'draft': draft}
+    return _render_application_messages(conversation, preview=session['interview_preview'])
 
 
 @app.route('/messages/<int:application_id>/interviews/send', methods=['POST'])
@@ -870,7 +876,7 @@ def preview_interview_offer(application_id):
 def send_interview_offer(application_id):
     if not _valid_message_csrf():
         return 'Invalid form token', 400
-    preview = session.pop('interview_preview', None)
+    preview = session.get('interview_preview')
     if (not preview or preview['application_id'] != application_id
             or preview['faculty_net_id'] != current_user.net_id
             or datetime.now(timezone.utc).timestamp() - preview['created_at'] > 900):
@@ -903,6 +909,7 @@ def send_interview_offer(application_id):
         return 'Conversation not found', 404
     if result is False:
         return 'Conversation closed', 409
+    session.pop('interview_preview', None)
     flash('Interview offer sent to the student and queued for email.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 

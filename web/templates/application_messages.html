@@ -98,7 +98,11 @@
         {% if not calendar_configured %}
           <p>Google Calendar is not configured for this Docker deployment yet.</p>
         {% elif not calendar_connected %}
+          {% if calendar_reconnect_required %}
+          <p>Your saved Google Calendar connection cannot be read with the current encryption key. Reconnect it to find interview times.</p>
+          {% else %}
           <p>Connect your Google Calendar to suggest times that are actually available.</p>
+          {% endif %}
           <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Connect Google Calendar</a>
         {% else %}
           <p>Describe when you want to interview, or choose dates below. The assistant checks your calendar and drafts an offer for your approval.</p>
@@ -125,7 +129,13 @@
           <div class="interview-preview">
             <h3>Review before sending</h3>
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
-            <p>The student can choose one of these times. No calendar event is created until they choose.</p>
+            <p>These times are visible to you now. The student can choose one after you send the offer; no calendar event is created until then.</p>
+            <h4>Proposed times</h4>
+            <ul class="interview-preview-slots">
+              {% for slot in calendar_preview.slots %}
+              <li class="interview-preview-slot">{{ format_calendar_slot(slot, calendar_preview.zone_name) }}</li>
+              {% endfor %}
+            </ul>
             <form method="post" action="{{ url_for('send_interview_offer', application_id=conversation.application_id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <label for="interview-draft">Message to student</label>

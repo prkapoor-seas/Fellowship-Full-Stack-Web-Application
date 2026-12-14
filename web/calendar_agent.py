@@ -6,7 +6,7 @@ import json
 import os
 
 import requests
-from cryptography.fernet import Fernet
+from cryptography.fernet import Fernet, InvalidToken
 
 
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
@@ -36,6 +36,14 @@ def cipher():
         raise CalendarError('Calendar token encryption key is invalid.') from exc
 
 
+def connection_readable(encrypted_refresh_token):
+    try:
+        cipher().decrypt(encrypted_refresh_token.encode())
+        return True
+    except (CalendarError, InvalidToken):
+        return False
+
+
 def exchange_code(code, redirect_uri):
     try:
         response = requests.post(TOKEN_URL, data={
@@ -57,6 +65,12 @@ def exchange_code(code, redirect_uri):
 def access_token(encrypted_refresh_token):
     try:
         refresh_token = cipher().decrypt(encrypted_refresh_token.encode()).decode()
+    except InvalidToken as exc:
+        raise CalendarError(
+            'Saved Google Calendar connection cannot be read with the current encryption key. '
+            'Reconnect Google Calendar.'
+        ) from exc
+    try:
         response = requests.post(TOKEN_URL, data={
             'refresh_token': refresh_token,
             'client_id': os.environ['GOOGLE_CLIENT_ID'],
@@ -65,7 +79,7 @@ def access_token(encrypted_refresh_token):
         }, timeout=15)
         response.raise_for_status()
         return response.json()['access_token']
-    except Exception as exc:
+    except (requests.RequestException, ValueError, KeyError) as exc:
         raise CalendarError('Calendar access expired. Ask the faculty member to reconnect Google Calendar.') from exc
 
 

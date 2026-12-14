@@ -2231,5 +2231,8 @@ th.sortable.desc::after {
 .interview-form input, .interview-form select, .interview-preview textarea { width: 100%; padding: .7rem; border: 1px solid #c9d8e5; border-radius: 8px; }
 .interview-form .interview-full { grid-column: 1 / -1; }
 .interview-preview { margin-top: 1.5rem; padding: 1rem; border-radius: 10px; background: #f3f7fb; }
+.interview-preview h4 { margin: 1rem 0 .5rem; }
+.interview-preview-slots { margin: 0 0 1rem; padding-left: 1.5rem; }
+.interview-preview-slots li { padding: .3rem 0; }
 .interview-preview form { display: flex; flex-direction: column; gap: .75rem; }
 @media (max-width: 700px) { .interview-form { grid-template-columns: 1fr; } .interview-choice { align-items: flex-start; flex-direction: column; } }
