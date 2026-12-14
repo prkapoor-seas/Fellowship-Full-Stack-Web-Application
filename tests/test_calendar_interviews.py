@@ -342,7 +342,7 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
     monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args, **kwargs: 'access-token')
     monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     first = date.today() + timedelta(days=2)
     while first.weekday() >= 5:
@@ -411,7 +411,7 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     monkeypatch.setitem(fellowship.AI_RATE_LIMITS, 'calendar_offer_draft', (1, 3600))
     calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args, **kwargs: 'access-token')
     days = []
     day = date.today() + timedelta(days=2)
     while len(days) < 3:
@@ -767,11 +767,17 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
     monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args, **kwargs: 'access-token')
     monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Please choose a time.')
     created = []
     monkeypatch.setattr(calendar_agent, 'create_event', lambda *args: created.append(args) or {'id': args[1]})
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda _token, event_id: {
+        'id': event_id,
+        'start': {'dateTime': calendar_store.offers_for_application(100, 'faculty1')[0]['slots'][0]['start']},
+        'end': {'dateTime': calendar_store.offers_for_application(100, 'faculty1')[0]['slots'][0]['end']},
+        'attendees': [{'email': 'alex@yale.edu'}],
+    })
     calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
@@ -866,7 +872,7 @@ def test_booking_recovery_reuses_existing_google_event(client, tmp_path, monkeyp
     event = {'id': offer_id, 'start': {'dateTime': slot['start']},
              'end': {'dateTime': slot['end']},
              'attendees': [{'email': 'alex@yale.edu'}]}
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args, **kwargs: 'access')
     monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
     monkeypatch.setattr(calendar_agent, 'create_event', lambda *_: (_ for _ in ()).throw(
         AssertionError('Existing event must not be recreated')))
@@ -878,3 +884,130 @@ def test_booking_recovery_reuses_existing_google_event(client, tmp_path, monkeyp
     assert response.status_code == 200
     assert b'Interview booking confirmed' in response.data
     assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booked'
+
+
+def _booked_meeting(tmp_path, monkeypatch):
+    path = tmp_path / 'cancellation.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    slot = {'start': start.isoformat(),
+            'end': (start + timedelta(minutes=30)).isoformat()}
+    offer_id = calendar_store.create_offer(100, 'faculty1', [slot],
+                                            'America/New_York', 'Interview?')
+    assert calendar_store.claim_slot(100, offer_id, 'student1', 0)
+    calendar_store.finish_booking(offer_id, offer_id)
+    calendar_store.save_connection('faculty1', 'encrypted-token')
+    event = {'id': offer_id, 'start': {'dateTime': slot['start']},
+             'end': {'dateTime': slot['end']},
+             'attendees': [{'email': 'alex@yale.edu', 'responseStatus': 'accepted'}]}
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args, **kwargs: 'access')
+    return offer_id, slot, event
+
+
+def test_student_cancels_meeting_and_faculty_can_propose_again(client, tmp_path, monkeypatch):
+    offer_id, slot, event = _booked_meeting(tmp_path, monkeypatch)
+    calls = []
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    monkeypatch.setattr(calendar_agent, 'delete_event', lambda *args: calls.append(args))
+    _login(client, monkeypatch, 'student1', 'student')
+    token = _csrf(client)
+    response = client.post(f'/messages/100/interviews/{offer_id}/cancel',
+                           data={'csrf_token': token}, follow_redirects=True)
+    assert b'Interview cancelled' in response.data
+    assert calls == [('access', offer_id)]
+    assert calendar_store.scheduling_state(calendar_store.offers_for_application(100, 'student1')) == 'ready'
+    messages = database.get_application_conversation(100, 'faculty1')['messages']
+    assert messages[-1]['recipient_net_id'] == 'faculty1'
+    assert messages[-1]['email_status'] == 'skipped'
+    assert client.post(f'/messages/100/interviews/{offer_id}/cancel',
+                       data={'csrf_token': token}).status_code == 302
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+    assert calendar_store.create_offer(100, 'faculty1', [slot], 'America/New_York',
+                                       'New interview times')
+
+
+def test_faculty_cancels_meeting_and_student_gets_message(client, tmp_path, monkeypatch):
+    offer_id, _, event = _booked_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    monkeypatch.setattr(calendar_agent, 'delete_event', lambda *_: None)
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    token = _csrf(client)
+    response = client.post(f'/messages/100/interviews/{offer_id}/cancel',
+                           data={'csrf_token': token}, follow_redirects=True)
+    assert response.status_code == 200
+    message = database.get_application_conversation(100, 'student1')['messages'][-1]
+    assert message['recipient_net_id'] == 'student1'
+    assert message['email_status'] == 'pending'
+    assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
+
+
+def test_google_side_deletion_and_decline_are_reconciled(client, tmp_path, monkeypatch):
+    offer_id, _, event = _booked_meeting(tmp_path, monkeypatch)
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: None)
+    assert b'Interview cancelled' in client.get('/messages/100').data
+    assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
+    assert database.get_application_conversation(100, 'faculty1')['messages'][-1]['sender_net_id'] == 'faculty1'
+
+    # A second meeting can be scheduled and the student's Google RSVP declined.
+    start = datetime.now(timezone.utc) + timedelta(days=3)
+    slot = {'start': start.isoformat(), 'end': (start + timedelta(minutes=30)).isoformat()}
+    next_id = calendar_store.create_offer(100, 'faculty1', [slot],
+                                           'America/New_York', 'Another offer')
+    calendar_store.claim_slot(100, next_id, 'student1', 0)
+    calendar_store.finish_booking(next_id, next_id)
+    event['start']['dateTime'], event['end']['dateTime'] = slot['start'], slot['end']
+    event['attendees'][0]['responseStatus'] = 'declined'
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    deleted = []
+    monkeypatch.setattr(calendar_agent, 'delete_event', lambda *args: deleted.append(args))
+    assert b'Interview cancelled' in client.get('/messages/100').data
+    assert deleted == [('access', next_id)]
+    assert database.get_application_conversation(100, 'faculty1')['messages'][-1]['sender_net_id'] == 'student1'
+
+
+def test_failed_google_cancellation_stays_blocked_then_retries(client, tmp_path, monkeypatch):
+    offer_id, slot, event = _booked_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    def fail_delete(*_):
+        raise calendar_agent.CalendarError('Google unavailable')
+    monkeypatch.setattr(calendar_agent, 'delete_event', fail_delete)
+    _login(client, monkeypatch, 'student1', 'student')
+    token = _csrf(client)
+    response = client.post(f'/messages/100/interviews/{offer_id}/cancel',
+                           data={'csrf_token': token}, follow_redirects=True)
+    assert b'Cancellation pending' in response.data
+    assert calendar_store.scheduling_state(calendar_store.offers_for_application(100, 'student1')) == 'cancel_pending'
+    assert calendar_store.create_offer(100, 'faculty1', [slot],
+                                       'America/New_York', 'Too soon') is False
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 1
+    monkeypatch.setattr(calendar_agent, 'delete_event', lambda *_: None)
+    assert b'Interview cancelled' in client.post(
+        f'/messages/100/interviews/{offer_id}/cancel',
+        data={'csrf_token': token}, follow_redirects=True).data
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+
+
+def test_other_student_cannot_cancel_meeting(client, tmp_path, monkeypatch):
+    offer_id, _, _ = _booked_meeting(tmp_path, monkeypatch)
+    _login(client, monkeypatch, 'other', 'student')
+    with client.session_transaction() as session:
+        session['_message_csrf_token'] = 'token'
+    response = client.post(f'/messages/100/interviews/{offer_id}/cancel',
+                           data={'csrf_token': 'token'})
+    assert response.status_code == 404
+    assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'booked'
+
+
+def test_google_delete_notifies_guests_and_missing_event_is_idempotent(monkeypatch):
+    class Response:
+        status_code = 204
+        def raise_for_status(self):
+            pass
+    calls = []
+    monkeypatch.setattr(calendar_agent.requests, 'delete',
+                        lambda *args, **kwargs: calls.append((args, kwargs)) or Response())
+    calendar_agent.delete_event('access', 'event123')
+    assert calls[0][1]['params'] == {'sendUpdates': 'all'}
+    assert calls[0][0][0].endswith('/calendars/primary/events/event123')

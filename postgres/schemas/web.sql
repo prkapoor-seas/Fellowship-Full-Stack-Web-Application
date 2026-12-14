@@ -68,9 +68,10 @@ CREATE TABLE IF NOT EXISTS interview_offers (
     faculty_net_id TEXT NOT NULL REFERENCES faculty(net_id),
     slots_json TEXT NOT NULL,
     zone_name TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered','declined','booking','booked','cancelled')),
+    status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered','declined','booking','booked','cancel_pending','cancelled')),
     selected_index INTEGER,
     calendar_event_id TEXT,
+    cancel_requested_by TEXT,
     booking_started_at BIGINT,
     created_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
 );

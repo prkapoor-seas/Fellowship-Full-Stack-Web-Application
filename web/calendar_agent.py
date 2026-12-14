@@ -514,17 +514,37 @@ def create_event(token, event_id, student_email, fellowship_name, slot):
         raise error
 
 
-def get_event(token, event_id):
+def get_event(token, event_id, timeout=6):
     try:
         response = requests.get(
             API_URL + f'/calendars/primary/events/{event_id}',
-            headers={'Authorization': f'Bearer {token}'}, timeout=15)
-        if response.status_code == 404:
+            headers={'Authorization': f'Bearer {token}'}, timeout=timeout)
+        if response.status_code in (404, 410):
             return None
         response.raise_for_status()
         return response.json()
     except (requests.RequestException, ValueError) as exc:
         raise CalendarError('Could not verify the calendar event. Try again shortly.') from exc
+
+
+def delete_event(token, event_id):
+    """Delete the organizer event and notify all invitees; absence is success."""
+    try:
+        response = requests.delete(
+            API_URL + f'/calendars/primary/events/{event_id}',
+            headers={'Authorization': f'Bearer {token}'},
+            params={'sendUpdates': 'all'}, timeout=6)
+        if response.status_code in (404, 410):
+            return
+        response.raise_for_status()
+    except requests.RequestException as exc:
+        raise CalendarError('Could not cancel the Google Calendar event. Retry cancellation shortly.') from exc
+
+
+def student_declined_event(event, student_email):
+    return any(attendee.get('email', '').lower() == student_email.lower()
+               and attendee.get('responseStatus') == 'declined'
+               for attendee in (event or {}).get('attendees', []))
 
 
 def event_matches(event, student_email, slot):

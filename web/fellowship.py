@@ -753,6 +753,81 @@ def application_messages(application_id):
     return _render_application_messages(conversation)
 
 
+def _sync_calendar_meeting(conversation, offers):
+    """Reconcile one booked event with Google without trusting stale local state."""
+    meeting = next((offer for offer in offers or []
+                    if offer['status'] in ('booked', 'cancel_pending')), None)
+    if not meeting:
+        return None
+    try:
+        encrypted = calendar_store.get_connection(conversation['faculty_net_id'])
+        if not encrypted:
+            raise calendar_agent.CalendarError('Faculty must reconnect Google Calendar to check this meeting.')
+        token = calendar_agent.access_token(encrypted, timeout=6)
+        event = calendar_agent.get_event(token, meeting['calendar_event_id'])
+        if event and event.get('status') != 'cancelled':
+            slot = meeting['slots'][meeting['selected_index']]
+            if not calendar_agent.event_matches(event, conversation['student_email'], slot):
+                raise calendar_agent.CalendarError('This calendar event changed. Faculty must review it before cancellation.')
+            if (meeting['status'] == 'booked'
+                    and not calendar_agent.student_declined_event(event, conversation['student_email'])):
+                return None
+            actor = (conversation['student_net_id'] if meeting['status'] == 'booked'
+                     else meeting['cancel_requested_by'] or conversation['faculty_net_id'])
+            calendar_store.begin_cancellation(conversation['application_id'], meeting['offer_id'], actor)
+            calendar_agent.delete_event(token, meeting['calendar_event_id'])
+        else:
+            # A missing organizer event means a faculty-side Google cancellation.
+            if meeting['status'] == 'booked':
+                calendar_store.begin_cancellation(
+                    conversation['application_id'], meeting['offer_id'],
+                    conversation['faculty_net_id'])
+        calendar_store.finish_cancellation(
+            conversation['application_id'], meeting['offer_id'],
+            conversation['faculty_net_id'])
+    except calendar_agent.CalendarError as error:
+        return str(error)
+    return None
+
+
+@app.route('/messages/<int:application_id>/interviews/<offer_id>/cancel', methods=['POST'])
+@role_required('student', 'faculty')
+def cancel_interview(application_id, offer_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    claim = calendar_store.begin_cancellation(application_id, offer_id, current_user.net_id)
+    if claim is None:
+        return 'Interview not found', 404
+    if claim is False:
+        flash('This interview is no longer booked.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    offers = calendar_store.offers_for_application(application_id, current_user.net_id)
+    error = _sync_calendar_meeting(conversation, offers)
+    if error:
+        flash(error + ' Cancellation is pending; retry when Google Calendar is available.', 'warning')
+    else:
+        flash('Interview cancelled. Faculty can propose new times.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
+
+
+@app.route('/messages/<int:application_id>/interviews/refresh', methods=['POST'])
+@role_required('student', 'faculty')
+def refresh_interview_calendar(application_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    if conversation is None:
+        return 'Conversation not found', 404
+    offers = calendar_store.offers_for_application(application_id, current_user.net_id)
+    error = _sync_calendar_meeting(conversation, offers)
+    if error:
+        flash(error, 'warning')
+    elif calendar_store.scheduling_state(offers) in ('booked', 'cancel_pending'):
+        flash('Calendar status checked.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
+
+
 def _render_application_messages(conversation, preview=None, calendar_form=None):
     if preview is None and current_user.role == 'faculty':
         stored = session.get('interview_preview')
@@ -762,6 +837,12 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
             preview = stored
     offers = calendar_store.offers_for_application(
         conversation['application_id'], current_user.net_id)
+    sync_error = _sync_calendar_meeting(conversation, offers)
+    if not sync_error:
+        offers = calendar_store.offers_for_application(
+            conversation['application_id'], current_user.net_id)
+        conversation = (get_application_conversation(conversation['application_id'],
+                                                     current_user.net_id) or conversation)
     scheduling_state = calendar_store.scheduling_state(offers)
     if scheduling_state != 'ready' and current_user.role == 'faculty':
         preview = None
@@ -778,6 +859,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            csrf_token=_message_csrf_token(), interview_offers=offers,
                            calendar_connected=connected,
                            calendar_availability_error=availability_error,
+                           calendar_sync_error=sync_error,
                            calendar_reconnect_required=bool(encrypted and not connected),
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,

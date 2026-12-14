@@ -55,6 +55,13 @@
       {% if interview_offers %}
       <section class="interview-panel" aria-label="Interview offers">
         <h2>Interview times</h2>
+        {% if calendar_sync_error %}<p role="alert">{{ calendar_sync_error }}</p>{% endif %}
+        {% if calendar_scheduling_state in ('booked', 'cancel_pending') %}
+        <form method="post" action="{{ url_for('refresh_interview_calendar', application_id=conversation.application_id) }}">
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button type="submit" class="btn btn--secondary">Refresh calendar status</button>
+        </form>
+        {% endif %}
         {% if calendar_availability_error and current_user.role == 'student' %}
         <p>Live calendar availability could not be checked right now. Please try again later or ask the faculty member for new times.</p>
         {% endif %}
@@ -63,6 +70,18 @@
           {% if offer.status == 'booked' %}
             <strong>Interview booked</strong>
             <p>{{ format_calendar_slot(offer.slots[offer.selected_index], offer.zone_name) }}</p>
+            <form method="post" action="{{ url_for('cancel_interview', application_id=conversation.application_id, offer_id=offer.offer_id) }}"
+                  onsubmit="return confirm('Cancel this interview for both people and remove it from Google Calendar?');">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="btn btn--secondary">Cancel interview</button>
+            </form>
+          {% elif offer.status == 'cancel_pending' %}
+            <strong>Cancellation pending</strong>
+            <p>The meeting stays blocked until Google Calendar confirms cancellation.</p>
+            <form method="post" action="{{ url_for('cancel_interview', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="btn btn--secondary">Retry cancellation</button>
+            </form>
           {% elif offer.status == 'booking' %}
             <strong>Booking in progress</strong>
             {% if current_user.role == 'student' and conversation.status != 'rejected'
@@ -74,7 +93,8 @@
             </form>
             {% else %}<p>Refresh this page after one minute if booking does not finish.</p>{% endif %}
           {% elif offer.status == 'cancelled' %}
-            <strong>Offer closed</strong>
+            <strong>{{ 'Interview cancelled' if offer.calendar_event_id else 'Offer closed' }}</strong>
+            {% if offer.calendar_event_id %}<p>{{ format_calendar_slot(offer.slots[offer.selected_index], offer.zone_name) }}</p>{% endif %}
           {% elif offer.status == 'declined' %}
             <strong>Interview times declined</strong>
             <p>{% if current_user.role == 'faculty' %}The student could not use these times. You can propose new options below.{% else %}You asked the faculty member for new times.{% endif %}</p>
@@ -122,6 +142,8 @@
         </div>
         {% if calendar_scheduling_state == 'booked' %}
           <p>An interview is booked. No further interview offers can be sent for this application.</p>
+        {% elif calendar_scheduling_state == 'cancel_pending' %}
+          <p>Cancellation is pending in Google Calendar. Retry it above before proposing new times.</p>
         {% elif calendar_scheduling_state == 'booking' %}
           <p>The student is confirming an interview. New times can be proposed only if that booking does not complete.</p>
         {% elif calendar_scheduling_state == 'offered' %}

@@ -173,6 +173,7 @@ preview. If no times remain, the assistant asks for more availability.
    ```bash
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/003_calendar_interviews.sql
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/004_interview_declines.sql
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/005_interview_cancellation.sql
    docker compose up -d --build web
    ```
 
@@ -183,6 +184,17 @@ preview. If no times remain, the assistant asks for more availability.
    connected. Open offers are checked again against live availability when a
    student views the conversation and when they book; newly busy choices are
    hidden from the student.
+
+After booking, either participant can use **Cancel interview** in Messages.
+The organizer event is removed from Google Calendar and Google notifies its
+guests. Cancellation remains pending if Google cannot confirm it; use **Retry
+cancellation** before proposing new times. **Refresh calendar status** checks
+for an event deleted by faculty in Google Calendar or a student who declined
+its invitation. Opening the conversation checks too. Once cancellation is
+confirmed, the old interview stays in the history and faculty may propose a
+new offer. The application decision stays as it was. A student who only removes
+their personal copy of the event should cancel in Messages or decline the
+invitation so the organizer can detect it.
 
 If **Find available times** says the Google Calendar API is disabled, enable
 **Google Calendar API** in the same Google Cloud project that owns your OAuth

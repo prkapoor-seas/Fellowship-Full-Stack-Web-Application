@@ -22,10 +22,14 @@ def _connection():
                 faculty_net_id TEXT NOT NULL, slots_json TEXT NOT NULL,
                 zone_name TEXT NOT NULL, status TEXT NOT NULL DEFAULT 'offered',
                 selected_index INTEGER, calendar_event_id TEXT,
+                cancel_requested_by TEXT,
                 booking_started_at INTEGER,
                 created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
             );
         ''')
+        columns = {row[1] for row in conn.execute('PRAGMA table_info(interview_offers)')}
+        if 'cancel_requested_by' not in columns:
+            conn.execute('ALTER TABLE interview_offers ADD COLUMN cancel_requested_by TEXT')
     return conn
 
 
@@ -59,7 +63,7 @@ def offers_for_application(application_id, user_net_id):
         if database._conversation(conn, application_id, user_net_id) is None:
             return None
         rows = conn.execute('''SELECT offer_id, slots_json, zone_name, status,
-                                    selected_index, calendar_event_id,
+                                    selected_index, calendar_event_id, cancel_requested_by,
                                     booking_started_at, created_at
             FROM interview_offers WHERE application_id = ? ORDER BY created_at DESC''',
             (application_id,)).fetchall()
@@ -70,6 +74,8 @@ def scheduling_state(offers):
     statuses = {offer['status'] for offer in offers or []}
     if 'booked' in statuses:
         return 'booked'
+    if 'cancel_pending' in statuses:
+        return 'cancel_pending'
     if 'booking' in statuses:
         return 'booking'
     if 'offered' in statuses:
@@ -88,7 +94,7 @@ def create_offer(application_id, faculty_net_id, slots, zone_name, message):
         if conversation['status'] == 'rejected':
             return False
         existing = conn.execute('''SELECT 1 FROM interview_offers
-            WHERE application_id = ? AND status IN ('offered','booking','booked') LIMIT 1''',
+            WHERE application_id = ? AND status IN ('offered','booking','booked','cancel_pending') LIMIT 1''',
             (application_id,)).fetchone()
         if existing:
             return False
@@ -194,3 +200,57 @@ def release_slot(offer_id):
             selected_index = NULL, booking_started_at = NULL
             WHERE offer_id = ? AND status = 'booking' ''', (offer_id,))
         conn.commit()
+
+
+def begin_cancellation(application_id, offer_id, user_net_id):
+    """Lock a booked meeting before touching Google; safe to retry."""
+    with closing(_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conversation = database._conversation(conn, application_id, user_net_id, lock=True)
+        if not conversation:
+            return None
+        row = conn.execute('''SELECT status, selected_index, slots_json, zone_name,
+                                   calendar_event_id, cancel_requested_by
+            FROM interview_offers WHERE application_id = ? AND offer_id = ?''',
+            (application_id, offer_id)).fetchone()
+        if not row or row['status'] not in ('booked', 'cancel_pending'):
+            return False
+        if row['status'] == 'booked':
+            conn.execute('''UPDATE interview_offers SET status = 'cancel_pending',
+                cancel_requested_by = ? WHERE offer_id = ? AND status = 'booked' ''',
+                (user_net_id, offer_id))
+        conn.commit()
+        return {'faculty_net_id': conversation['faculty_net_id'],
+                'student_net_id': conversation['student_net_id'],
+                'student_email': conversation['student_email'],
+                'slot': json.loads(row['slots_json'])[row['selected_index']],
+                'event_id': row['calendar_event_id'],
+                'requested_by': row['cancel_requested_by'] or user_net_id}
+
+
+def finish_cancellation(application_id, offer_id, user_net_id):
+    """Close the meeting and notify the other participant exactly once."""
+    with closing(_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conversation = database._conversation(conn, application_id, user_net_id, lock=True)
+        if not conversation:
+            return None
+        row = conn.execute('''SELECT status, cancel_requested_by FROM interview_offers
+            WHERE application_id = ? AND offer_id = ?''', (application_id, offer_id)).fetchone()
+        if not row or row['status'] not in ('cancel_pending', 'cancelled'):
+            return False
+        if row['status'] == 'cancelled':
+            return True
+        actor = row['cancel_requested_by'] or user_net_id
+        recipient = (conversation['faculty_net_id'] if actor == conversation['student_net_id']
+                     else conversation['student_net_id'])
+        conn.execute("UPDATE interview_offers SET status = 'cancelled' WHERE offer_id = ?",
+                     (offer_id,))
+        conn.execute('''INSERT INTO application_messages
+            (application_id, sender_net_id, recipient_net_id, body, email_status)
+            VALUES (?, ?, ?, ?, ?)''',
+            (application_id, actor, recipient,
+             'The scheduled interview was cancelled. Faculty can propose new times.',
+             'skipped' if actor == conversation['student_net_id'] else 'pending'))
+        conn.commit()
+        return True

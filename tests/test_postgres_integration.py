@@ -34,6 +34,8 @@ def postgres_databases(monkeypatch):
                               '003_calendar_interviews.sql').read_text())
                 conn.execute((ROOT / 'postgres' / 'migrations' /
                               '004_interview_declines.sql').read_text())
+                conn.execute((ROOT / 'postgres' / 'migrations' /
+                              '005_interview_cancellation.sql').read_text())
             tables = conn.execute('''SELECT tablename FROM pg_tables
                                      WHERE schemaname = 'public' ''').fetchall()
             for (table,) in tables:
