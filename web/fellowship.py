@@ -756,6 +756,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
                            calendar_form=calendar_form or {},
+                           calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
                            calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
                            format_calendar_slot=calendar_agent.format_slot)
@@ -852,7 +853,8 @@ def preview_interview_offer(application_id):
             if not use_ai:
                 raise calendar_agent.CalendarError('AI scheduling is unavailable or rate limited. Choose the dates manually.')
             start_date, end_date, duration = calendar_agent.interpret_request(
-                instruction, zone_name)
+                instruction, zone_name, duration)
+            calendar_form['duration'] = duration
         elif not start_date and not end_date:
             try:
                 first = datetime.now(ZoneInfo(zone_name)).date() + timedelta(days=1)
@@ -871,7 +873,7 @@ def preview_interview_offer(application_id):
         if not slots:
             raise calendar_agent.CalendarError('No available interview times in that window.')
         draft = calendar_agent.draft_offer(conversation['fellowship_name'], slots,
-                                           zone_name, instruction, use_ai=use_ai)
+                                           zone_name, duration, instruction, use_ai=use_ai)
     except calendar_agent.CalendarError as error:
         flash(str(error), 'warning')
         return _render_application_messages(conversation, calendar_form=calendar_form)

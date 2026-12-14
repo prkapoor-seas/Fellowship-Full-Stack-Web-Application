@@ -28,20 +28,44 @@ def test_ai_request_produces_validated_search_window(monkeypatch):
     first = date.today() + timedelta(days=1)
     while first.weekday() >= 5:
         first += timedelta(days=1)
+    prompts = []
     class FakeModels:
         def generate_content(self, **kwargs):
+            prompts.append(kwargs['contents'])
             return type('Result', (), {'text': json.dumps({
                 'start_date': first.isoformat(),
                 'end_date': first.isoformat(),
-                'duration': 30,
+                'duration': 45,
             })})()
     class FakeClient:
         models = FakeModels()
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
-    assert calendar_agent.interpret_request('offer 30-minute interviews tomorrow',
-                                             'America/New_York') == (
-        first.isoformat(), first.isoformat(), 30)
+    assert calendar_agent.interpret_request('offer interviews tomorrow',
+                                             'America/New_York', 45) == (
+        first.isoformat(), first.isoformat(), 45)
+    assert 'Use 45 minutes if the request does not specify a length' in prompts[0]
+
+
+def test_interview_draft_states_length_and_ai_prompt_receives_it(monkeypatch):
+    prompts = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            prompts.append(kwargs['contents'])
+            return type('Result', (), {'text': 'I would like to invite you to interview.'})()
+
+    class FakeClient:
+        models = FakeModels()
+
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
+    start = datetime(2026, 12, 16, 15, tzinfo=timezone.utc)
+    slot = {'start': start.isoformat(), 'end': (start + timedelta(minutes=45)).isoformat()}
+    draft = calendar_agent.draft_offer('Research fellowship', [slot],
+                                       'America/New_York', 45, use_ai=True)
+    assert 'Interview length: 45 minutes.' in draft
+    assert '45 minutes' in prompts[0]
 
 
 def test_calendar_oauth_state_and_token_storage(client, tmp_path, monkeypatch):
@@ -154,7 +178,7 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     assert b'Choose a date range of at most 14 days' in too_long.data
     assert f'value="{first_day.isoformat()}"'.encode() in too_long.data
     assert f'value="{last_day.isoformat()}"'.encode() in too_long.data
-    assert b'value="afternoons"' in too_long.data
+    assert b'>afternoons</textarea>' in too_long.data
     assert b'Proposed times' not in too_long.data
 
 
@@ -208,7 +232,7 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
         'zone_name': 'America/New_York',
     })
     assert preview.status_code == 200
-    assert b'Review before sending' in preview.data
+    assert b'proposed times' in preview.data
     assert b'Proposed times' in preview.data
     assert preview.data.count(b'class="interview-preview-slot"') >= 1
     refreshed = client.get('/messages/100')

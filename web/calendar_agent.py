@@ -176,7 +176,7 @@ def format_slot(slot, zone_name):
     return local.strftime('%a, %b %-d at %-I:%M %p %Z')
 
 
-def interpret_request(instruction, zone_name):
+def interpret_request(instruction, zone_name, default_duration=30):
     """Translate a faculty scheduling request into a validated search window."""
     if not os.environ.get('GEMINI_API_KEY'):
         raise CalendarError('AI scheduling is unavailable. Choose the dates manually.')
@@ -197,6 +197,7 @@ def interpret_request(instruction, zone_name):
                 'Extract an interview search window from this faculty request. '
                 'Return only a JSON object with start_date, end_date (YYYY-MM-DD), '
                 'and duration (15, 30, 45, or 60 minutes). '
+                f'Use {default_duration} minutes if the request does not specify a length. '
                 'If the request says next week, use Monday through Friday of the next calendar week. '
                 f'Today is {today.isoformat()} in {zone_name}. '
                 f'Faculty request: {instruction[:500]}'
@@ -212,7 +213,7 @@ def interpret_request(instruction, zone_name):
         raise CalendarError('AI scheduling is unavailable. Choose the dates manually.') from exc
 
 
-def draft_offer(fellowship_name, slots, zone_name, instruction='', use_ai=True):
+def draft_offer(fellowship_name, slots, zone_name, duration, instruction='', use_ai=True):
     labels = [format_slot(slot, zone_name) for slot in slots]
     intro = 'I would like to invite you to interview for ' + fellowship_name + '.'
     if use_ai and os.environ.get('GEMINI_API_KEY'):
@@ -226,6 +227,7 @@ def draft_offer(fellowship_name, slots, zone_name, instruction='', use_ai=True):
             ).models.generate_content(
                 model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
                 contents=('Write one brief, professional sentence inviting a student to interview. '
+                          f'The interview length is {duration} minutes; the message will state it separately. '
                           'Do not include dates, times, links, promises, or facts not supplied. '
                           f'Fellowship: {fellowship_name[:150]}. '
                           f'Faculty preference: {instruction[:500]}'),
@@ -234,7 +236,9 @@ def draft_offer(fellowship_name, slots, zone_name, instruction='', use_ai=True):
                 intro = response.text.strip()
         except Exception:
             pass  # The offer still works if the optional LLM is unavailable.
-    return intro + '\n\nAvailable times:\n' + '\n'.join(f'• {label}' for label in labels) + '\n\nPlease choose a time in this conversation.'
+    return (intro + f'\n\nInterview length: {duration} minutes.'
+            + '\n\nAvailable times:\n' + '\n'.join(f'• {label}' for label in labels)
+            + '\n\nPlease choose a time in this conversation.')
 
 
 def create_event(token, event_id, student_email, fellowship_name, slot):

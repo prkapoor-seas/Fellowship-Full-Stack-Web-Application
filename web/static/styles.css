@@ -2226,13 +2226,31 @@ th.sortable.desc::after {
 .interview-panel h2 { margin-top: 0; }
 .interview-offer { padding: 1rem 0; border-top: 1px solid #e4ebf2; }
 .interview-choice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem 0; }
-.interview-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.schedule-assistant { background: linear-gradient(180deg, #f4f8ff 0, #fff 12rem); }
+.assistant-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; }
+.assistant-heading h2 { margin: .2rem 0 .5rem; }
+.assistant-eyebrow { color: #315fa5; font-size: .78rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
+.assistant-connected { background: #dff5e9; color: #166534; border-radius: 999px; padding: .4rem .75rem; font-size: .85rem; font-weight: 700; }
+.assistant-intro { color: #43576a; max-width: 48rem; }
+.assistant-steps { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; list-style: none; padding: 0; margin: 1.25rem 0; color: #486176; }
+.assistant-steps li { display: flex; align-items: center; gap: .45rem; }
+.assistant-steps span { display: inline-flex; justify-content: center; align-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #e1ebfa; color: #215b9f; font-size: .8rem; font-weight: 700; }
+.interview-form { display: flex; flex-direction: column; gap: 1rem; }
 .interview-form label { display: flex; flex-direction: column; gap: .4rem; }
-.interview-form input, .interview-form select, .interview-preview textarea { width: 100%; padding: .7rem; border: 1px solid #c9d8e5; border-radius: 8px; }
-.interview-form .interview-full { grid-column: 1 / -1; }
-.interview-preview { margin-top: 1.5rem; padding: 1rem; border-radius: 10px; background: #f3f7fb; }
+.interview-form input, .interview-form select, .interview-form textarea, .interview-preview textarea { width: 100%; box-sizing: border-box; padding: .7rem; border: 1px solid #c9d8e5; border-radius: 8px; font: inherit; }
+.assistant-prompt { padding: 1rem; border: 1px solid #cbdcf7; border-radius: 12px; background: #fff; }
+.assistant-prompt label { font-weight: 700; }
+.assistant-prompt textarea { resize: vertical; min-height: 5rem; }
+.assistant-prompt p { color: #526675; font-size: .9rem; margin: .6rem 0 0; }
+.assistant-controls, .assistant-date-fields { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.assistant-manual { border-top: 1px solid #dbe4ee; padding-top: .85rem; }
+.assistant-manual summary { cursor: pointer; font-weight: 700; color: #215b9f; }
+.assistant-manual p { color: #526675; margin: .6rem 0 1rem; }
+.assistant-no-ai { margin: 0; color: #526675; }
+.assistant-find { align-self: flex-start; }
+.interview-preview { margin-top: 1.5rem; padding: 1rem; border: 1px solid #cbdcf7; border-radius: 10px; background: #f3f7fb; scroll-margin-top: 1rem; }
 .interview-preview h4 { margin: 1rem 0 .5rem; }
 .interview-preview-slots { margin: 0 0 1rem; padding-left: 1.5rem; }
 .interview-preview-slots li { padding: .3rem 0; }
 .interview-preview form { display: flex; flex-direction: column; gap: .75rem; }
-@media (max-width: 700px) { .interview-form { grid-template-columns: 1fr; } .interview-choice { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 700px) { .assistant-controls, .assistant-date-fields { grid-template-columns: 1fr; } .interview-choice { align-items: flex-start; flex-direction: column; } }

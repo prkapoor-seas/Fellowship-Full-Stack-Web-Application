@@ -127,6 +127,9 @@ enter dates manually and the assistant uses a plain invitation template.
 Leaving both dates and the scheduling request blank searches the next seven
 days. A custom first and last day can span at most 14 days; invalid entries
 remain in the form so the faculty member can correct them.
+The faculty assistant presents the scheduling request first, keeps exact dates
+in an expandable section, and shows an editable offer with the interview length
+and available times before anything is sent to the student.
 Student replies still do not
 send email to faculty; faculty messages to students use the existing mailer.
 
