@@ -13,7 +13,7 @@ spec:
     spec:
       containers:
         - name: analytics
-          image: labsatyale-analytics:v1
+          image: labsatyale-analytics:SET_BY_RELEASE_SCRIPT
           imagePullPolicy: Never
           ports:
             - containerPort: 8000

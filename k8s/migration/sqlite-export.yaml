@@ -1,0 +1,28 @@
+# Use only after the old SQLite writers are scaled to zero.
+apiVersion: v1
+kind: Pod
+metadata:
+  name: sqlite-export
+spec:
+  restartPolicy: Never
+  containers:
+    - name: export
+      image: python:3.12-slim
+      imagePullPolicy: IfNotPresent
+      command: ["sleep", "86400"]
+      volumeMounts:
+        - name: web-data
+          mountPath: /old-web
+          readOnly: true
+        - name: analytics-data
+          mountPath: /old-analytics
+          readOnly: true
+  volumes:
+    - name: web-data
+      persistentVolumeClaim:
+        claimName: web-data
+        readOnly: true
+    - name: analytics-data
+      persistentVolumeClaim:
+        claimName: analytics-data
+        readOnly: true

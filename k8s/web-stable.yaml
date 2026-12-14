@@ -13,13 +13,13 @@ spec:
     spec:
       containers:
         - name: web
-          image: labsatyale-web:v1
+          image: labsatyale-web:SET_BY_RELEASE_SCRIPT
           imagePullPolicy: Never
           ports:
             - containerPort: 8080
           env:
             - name: APP_VERSION
-              value: v1
+              value: SET_BY_RELEASE_SCRIPT
             - name: ANALYTICS_URL
               value: http://analytics:8000
             - name: POSTGRES_PASSWORD
