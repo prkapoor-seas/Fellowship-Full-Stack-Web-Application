@@ -2246,6 +2246,8 @@ th.sortable.desc::after {
 .interview-form label { display: flex; flex-direction: column; gap: .4rem; }
 .interview-form input, .interview-form select, .interview-form textarea, .interview-preview textarea { width: 100%; box-sizing: border-box; padding: .7rem; border: 1px solid #c9d8e5; border-radius: 8px; font: inherit; }
 .assistant-prompt { padding: 1rem; border: 1px solid #cbdcf7; border-radius: 12px; background: #fff; }
+.assistant-student-note { padding: 1rem; border: 1px solid #cbdcf7; border-radius: 12px; background: #f3f7fb; }
+.assistant-student-note p { white-space: pre-wrap; margin: .6rem 0 0; color: #43576a; }
 .assistant-prompt label { font-weight: 700; }
 .assistant-prompt textarea { resize: vertical; min-height: 5rem; }
 .assistant-prompt p { color: #526675; font-size: .9rem; margin: .6rem 0 0; }

@@ -147,6 +147,14 @@ in an expandable section, and shows an editable offer with the interview length
 and available times before anything is sent to the student.
 Student replies still do not
 send email to faculty; faculty messages to students use the existing mailer.
+When a student declines with a note naming available dates and hours, faculty
+can click **Analyze student availability** in the conversation. Gemini extracts
+the stated windows, and the backend offers only future weekday times within
+those windows and the faculty's 9 AM–5 PM schedule, excluding Google Busy
+periods. Explicit EST/EDT is treated as Eastern time. The interpreted windows
+and proposed slots appear for faculty review; no offer is sent automatically.
+The interpretation is cached, while Google availability is checked on each
+preview. If no times remain, the assistant asks for more availability.
 
 1. In Google Cloud, enable the Google Calendar API, configure the OAuth consent
    screen, and create a **Web application** OAuth client. Add

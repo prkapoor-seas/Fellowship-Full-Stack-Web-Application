@@ -707,6 +707,15 @@ def _valid_message_csrf():
     return hmac.compare_digest(request.form.get('csrf_token', ''), _message_csrf_token())
 
 
+def _latest_student_availability_note(conversation):
+    prefix = 'Interview times declined. Please propose new times.'
+    for message in reversed(conversation['messages']):
+        if (message['sender_net_id'] == conversation['student_net_id']
+                and message['body'].startswith(prefix)):
+            return message['body'].partition('Note from student: ')[2].strip()
+    return ''
+
+
 @app.route('/messages')
 @role_required('student', 'faculty')
 def messages_inbox():
@@ -773,6 +782,11 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
                            calendar_scheduling_state=scheduling_state,
+                           student_availability_note=(
+                               _latest_student_availability_note(conversation)
+                               if scheduling_state == 'ready' and any(
+                                   offer['status'] == 'declined' for offer in offers or [])
+                               else ''),
                            calendar_form=calendar_form or {},
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
@@ -891,6 +905,7 @@ def preview_interview_offer(application_id):
     slot_count = request.form.get('slot_count', '3')
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
+    analyze_student_note = request.form.get('analyze_student_note') == '1'
     calendar_form = {'start_date': start_date, 'end_date': end_date,
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
@@ -900,9 +915,49 @@ def preview_interview_offer(application_id):
         slot_count = calendar_agent.validate_slot_count(slot_count)
         use_ai = False
         plan_cache_key = None
-        if bool(start_date) != bool(end_date):
+        availability_windows = None
+        if not analyze_student_note and bool(start_date) != bool(end_date):
             raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
-        if instruction and not start_date and not end_date:
+        if analyze_student_note:
+            note = _latest_student_availability_note(conversation)
+            if not note or not any(
+                    offer['status'] == 'declined' for offer in
+                    calendar_store.offers_for_application(application_id, current_user.net_id)):
+                raise calendar_agent.CalendarError('No student availability note is ready to analyze.')
+            if not os.environ.get('GEMINI_API_KEY'):
+                raise calendar_agent.CalendarError('AI availability analysis is unavailable.')
+            local_today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
+            plan_cache_key = _calendar_cache_key('calendar_student_availability', {
+                'faculty_net_id': current_user.net_id, 'application_id': application_id,
+                'note': note, 'zone_name': zone_name, 'local_today': local_today,
+            })
+            cached_plan = get_cached_ai_result(plan_cache_key)
+            if cached_plan is not None:
+                analyzed_zone = cached_plan['zone_name']
+                availability_windows = cached_plan['windows']
+            else:
+                use_ai, retry_after = consume_ai_rate_limit(
+                    current_user.net_id, 'calendar_offer_draft',
+                    *AI_RATE_LIMITS['calendar_offer_draft'])
+                if not use_ai:
+                    minutes = max(1, (retry_after + 59) // 60)
+                    raise calendar_agent.CalendarError(
+                        f'AI scheduling limit reached. Try again in about {minutes} minutes.')
+                analyzed_zone, availability_windows = calendar_agent.analyze_student_availability(
+                    note, zone_name)
+                cache_ai_result(plan_cache_key, 'calendar_student_availability',
+                                current_user.net_id, {
+                                    'zone_name': analyzed_zone,
+                                    'windows': availability_windows,
+                                })
+            zone_name = analyzed_zone
+            calendar_form['zone_name'] = zone_name
+            availability_windows = calendar_agent.validate_student_windows(
+                availability_windows, zone_name)
+            start_date = min(window['date'] for window in availability_windows)
+            end_date = max(window['date'] for window in availability_windows)
+            use_ai = False  # The time analysis is AI-assisted; the offer text is a template.
+        elif instruction and not start_date and not end_date:
             if not os.environ.get('GEMINI_API_KEY'):
                 raise calendar_agent.CalendarError('AI scheduling is unavailable. Choose exact dates instead.')
             try:
@@ -948,19 +1003,32 @@ def preview_interview_offer(application_id):
             start_date = first.isoformat()
             end_date = (first + timedelta(days=6)).isoformat()
         # Validate the window before making an external request.
-        calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [],
-                                        slot_count=slot_count)
+        if availability_windows is not None:
+            if not calendar_agent.slots_for_student_windows(
+                    availability_windows, duration, zone_name, [], slot_count=slot_count):
+                raise calendar_agent.CalendarError(
+                    'No interview times match the student’s stated hours and working days.')
+        else:
+            calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [],
+                                            slot_count=slot_count)
         zone = ZoneInfo(zone_name)
         begin = datetime.combine(date.fromisoformat(start_date), time.min, zone).astimezone(timezone.utc)
         end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
         token = calendar_agent.access_token(encrypted)
         busy = calendar_agent.busy_periods(token, begin, end)
-        slots = calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, busy,
-                                                slot_count=slot_count)
+        if availability_windows is not None:
+            slots = calendar_agent.slots_for_student_windows(
+                availability_windows, duration, zone_name, busy, slot_count=slot_count)
+        else:
+            slots = calendar_agent.slots_for_window(
+                start_date, end_date, duration, zone_name, busy, slot_count=slot_count)
         if not slots:
-            raise calendar_agent.CalendarError('No available interview times in that window.')
+            raise calendar_agent.CalendarError(
+                'No free interview times match the student’s availability.'
+                if availability_windows is not None else
+                'No available interview times in that window.')
         draft_cache_key = None
-        if plan_cache_key:
+        if plan_cache_key and availability_windows is None:
             draft_cache_key = _calendar_cache_key('calendar_message', {
                 'faculty_net_id': current_user.net_id,
                 'application_id': application_id,
@@ -989,6 +1057,7 @@ def preview_interview_offer(application_id):
                                     'created_at': datetime.now(timezone.utc).timestamp(),
                                     'start_date': start_date, 'end_date': end_date,
                                     'duration': duration, 'slot_count': slot_count,
+                                    'availability_windows': availability_windows,
                                     'draft': draft}
     return _render_application_messages(conversation, preview=session['interview_preview'],
                                         calendar_form=calendar_form)
