@@ -1,6 +1,9 @@
 import importlib.util
 from pathlib import Path
 
+import pytest
+from google.genai import errors
+
 
 SCRIPT_PATH = Path(__file__).parents[1] / ".github" / "scripts" / "summarize_pr.py"
 SPEC = importlib.util.spec_from_file_location("summarize_pr", SCRIPT_PATH)
@@ -76,7 +79,7 @@ def test_generate_summary_rejects_empty_llm_response(monkeypatch):
     class FakeClient:
         models = FakeModels()
 
-    monkeypatch.setattr(summarize_pr.genai, "Client", lambda api_key: FakeClient())
+    monkeypatch.setattr(summarize_pr.genai, "Client", lambda **kwargs: FakeClient())
     try:
         summarize_pr.generate_summary(
             "key", "model", {"title": "Title", "body": "Body"}, "patch"
@@ -153,3 +156,38 @@ def test_completed_pr_run_finds_fork_pr_without_embedded_association(monkeypatch
         event, "https://api.github.test", "owner/repo", "token"
     )["number"] == 12
     assert calls[0].endswith("/commits/commit123/pulls")
+
+
+def test_summary_uses_fallback_after_temporary_outage(monkeypatch):
+    tried = []
+
+    class Models:
+        def generate_content(self, *, model, config, contents):
+            tried.append(model)
+            if model == 'gemini-3.5-flash-lite':
+                raise errors.ServerError(503, {'error': {'message': 'high demand'}})
+            return type('Response', (), {'text': '## Overview\nRecovered summary'})()
+
+    class Client:
+        models = Models()
+
+    monkeypatch.setattr(summarize_pr.genai, 'Client', lambda **kwargs: Client())
+    monkeypatch.delenv('GEMINI_FALLBACK_MODEL', raising=False)
+    result = summarize_pr.generate_summary(
+        'test-key', 'gemini-3.5-flash-lite', {'title': 'Update', 'body': ''}, 'diff')
+    assert result == '## Overview\nRecovered summary'
+    assert tried == ['gemini-3.5-flash-lite', 'gemini-3.5-flash']
+
+
+def test_summary_does_not_hide_persistent_failure(monkeypatch):
+    class Models:
+        def generate_content(self, **kwargs):
+            raise errors.ServerError(503, {'error': {'message': 'high demand'}})
+
+    class Client:
+        models = Models()
+
+    monkeypatch.setattr(summarize_pr.genai, 'Client', lambda **kwargs: Client())
+    with pytest.raises(errors.ServerError):
+        summarize_pr.generate_summary(
+            'test-key', 'gemini-3.5-flash-lite', {'title': 'Update'}, 'diff')

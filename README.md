@@ -99,6 +99,11 @@ summary comment. Runs for outdated PR commits and closed PRs are skipped.
 Add `GEMINI_API_KEY` under **Repository Settings → Secrets and variables →
 Actions → Repository secrets**. You can optionally add a repository variable
 named `GEMINI_MODEL`; otherwise the workflow uses `gemini-3.5-flash-lite`.
+If Gemini temporarily returns a 502–504 error after retries, the workflow
+tries `gemini-3.5-flash` once. Set `GEMINI_FALLBACK_MODEL` as a repository
+variable to choose another fallback model.
+If an older run fails with a temporary 503, use **Re-run failed jobs** in the
+**PR LLM Summary** Actions run to retry that PR commit.
 The local `.env` key is not available to GitHub Actions; the repository secret
 must be configured separately.
 
@@ -320,6 +325,14 @@ Submitted applications appear in the **Applications** tab, where students can
 withdraw from a fellowship and track whether faculty have accepted or rejected
 the application.
 
+![Student applications with status, dates, and messaging actions](readme/StudentApplicationsCurrent.png)
+
+Students can review interview offers in the application conversation. When a
+meeting is cancelled, the previous time remains visible in the thread; faculty
+can then propose another offer.
+
+![Cancelled interview shown in the student conversation](readme/InterviewCancelled.png)
+
 ### Faculty application review
 
 Faculty post fellowships from the **Add a Fellowship** tab. The **Generate with
@@ -342,6 +355,13 @@ Faculty can accept or reject each application directly from the applicant table.
 The updated decision is immediately visible to the student in **My Applications**.
 When an application is accepted, LabsAtYale also emails the student using the
 configured SMTP account.
+
+The **AI scheduling assistant** starts by asking faculty to connect Google
+Calendar. After connection, it checks availability and drafts interview options
+for the faculty member to review. Either participant can later cancel a booked
+meeting from the application conversation.
+
+![Faculty scheduling assistant before Google Calendar connection](readme/FacultySchedulingAssistant.png)
 
 ### Profile
 
