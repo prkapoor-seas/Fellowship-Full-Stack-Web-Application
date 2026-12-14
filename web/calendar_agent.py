@@ -118,7 +118,7 @@ def _request(method, path, token, **kwargs):
 
 
 def calendar_ids(token):
-    """Return every calendar visible to the connected Google account."""
+    """Return calendars that can represent a person's availability."""
     ids = []
     page_token = None
     while True:
@@ -128,7 +128,11 @@ def calendar_ids(token):
         data = _request('GET', '/users/me/calendarList', token, params=params)
         for calendar in data.get('items', []):
             identifier = calendar.get('id')
-            if identifier and not calendar.get('deleted') and identifier not in ids:
+            # Google's built-in holiday feeds are read-only subscriptions. FreeBusy
+            # returns notFound for them, and they do not represent a person's Busy time.
+            is_holiday_feed = (identifier or '').endswith('#holiday@group.v.calendar.google.com')
+            if (identifier and not calendar.get('deleted') and not is_holiday_feed
+                    and identifier not in ids):
                 ids.append(identifier)
         page_token = data.get('nextPageToken')
         if not page_token:
@@ -139,7 +143,7 @@ def calendar_ids(token):
 
 
 def busy_periods(token, start, end):
-    """Combine Busy intervals from all calendars; fail if any cannot be checked."""
+    """Combine Busy intervals from availability calendars; fail if one cannot be checked."""
     identifiers = calendar_ids(token)
     busy = []
     for offset in range(0, len(identifiers), 50):
@@ -220,25 +224,26 @@ def interpret_request(instruction, zone_name, default_duration=30):
         today = datetime.now(ZoneInfo(zone_name)).date()
         from google import genai
         from google.genai import types
-        response = genai.Client(
+        with genai.Client(
             api_key=os.environ['GEMINI_API_KEY'],
             http_options=types.HttpOptions(
-                timeout=8000, retry_options=types.HttpRetryOptions(attempts=1)),
-        ).models.generate_content(
-            model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
-            config=types.GenerateContentConfig(
-                response_mime_type='application/json', temperature=0.1,
-                max_output_tokens=200),
-            contents=(
-                'Extract an interview search window from this faculty request. '
-                'Return only a JSON object with start_date, end_date (YYYY-MM-DD), '
-                'and duration (15, 30, 45, or 60 minutes). '
-                f'Use {default_duration} minutes if the request does not specify a length. '
-                'If the request says next week, use Monday through Friday of the next calendar week. '
-                f'Today is {today.isoformat()} in {zone_name}. '
-                f'Faculty request: {instruction[:500]}'
-            ),
-        )
+                timeout=12000, retry_options=types.HttpRetryOptions(attempts=1)),
+        ) as client:
+            response = client.models.generate_content(
+                model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+                config=types.GenerateContentConfig(
+                    response_mime_type='application/json', temperature=0.1,
+                    max_output_tokens=200),
+                contents=(
+                    'Extract an interview search window from this faculty request. '
+                    'Return only a JSON object with start_date, end_date (YYYY-MM-DD), '
+                    'and duration (15, 30, 45, or 60 minutes). '
+                    f'Use {default_duration} minutes if the request does not specify a length. '
+                    'If the request says next week, use Monday through Friday of the next calendar week. '
+                    f'Today is {today.isoformat()} in {zone_name}. '
+                    f'Faculty request: {instruction[:500]}'
+                ),
+            )
         plan = json.loads(response.text)
         start_date, end_date, duration = (plan['start_date'], plan['end_date'], int(plan['duration']))
         slots_for_window(start_date, end_date, duration, zone_name, [])
@@ -256,18 +261,19 @@ def draft_offer(fellowship_name, slots, zone_name, duration, instruction='', use
         try:
             from google import genai
             from google.genai import types
-            response = genai.Client(
+            with genai.Client(
                 api_key=os.environ['GEMINI_API_KEY'],
                 http_options=types.HttpOptions(
-                    timeout=6000, retry_options=types.HttpRetryOptions(attempts=1)),
-            ).models.generate_content(
-                model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
-                contents=('Write one brief, professional sentence inviting a student to interview. '
-                          f'The interview length is {duration} minutes; the message will state it separately. '
-                          'Do not include dates, times, links, promises, or facts not supplied. '
-                          f'Fellowship: {fellowship_name[:150]}. '
-                          f'Faculty preference: {instruction[:500]}'),
-            )
+                    timeout=12000, retry_options=types.HttpRetryOptions(attempts=1)),
+            ) as client:
+                response = client.models.generate_content(
+                    model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+                    contents=('Write one brief, professional sentence inviting a student to interview. '
+                              f'The interview length is {duration} minutes; the message will state it separately. '
+                              'Do not include dates, times, links, promises, or facts not supplied. '
+                              f'Fellowship: {fellowship_name[:150]}. '
+                              f'Faculty preference: {instruction[:500]}'),
+                )
             if response.text and len(response.text.strip()) <= 350:
                 intro = response.text.strip()
         except Exception:

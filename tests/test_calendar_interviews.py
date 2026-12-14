@@ -40,6 +40,12 @@ def test_ai_request_produces_validated_search_window(monkeypatch):
             })})()
     class FakeClient:
         models = FakeModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
     assert calendar_agent.interpret_request('offer interviews tomorrow',
@@ -58,6 +64,12 @@ def test_interview_draft_states_length_and_ai_prompt_receives_it(monkeypatch):
 
     class FakeClient:
         models = FakeModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
 
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
@@ -198,6 +210,42 @@ def test_busy_secondary_calendar_is_excluded_from_interview_slots(monkeypatch):
     assert all(not (datetime.fromisoformat(slot['start']) < secondary_busy[1]
                     and datetime.fromisoformat(slot['end']) > secondary_busy[0])
                for slot in slots)
+
+
+def test_builtin_holiday_calendar_does_not_block_availability(monkeypatch):
+    requested_ids = []
+
+    def fake_request(method, path, token, **kwargs):
+        if path == '/users/me/calendarList':
+            return {'items': [
+                {'id': 'en.usa#holiday@group.v.calendar.google.com', 'accessRole': 'reader'},
+                {'id': 'faculty@example.com', 'primary': True, 'accessRole': 'owner'},
+            ]}
+        requested_ids.extend(item['id'] for item in kwargs['json']['items'])
+        return {'calendars': {'faculty@example.com': {'busy': []}}}
+
+    monkeypatch.setattr(calendar_agent, '_request', fake_request)
+    start = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    assert calendar_agent.busy_periods('access', start, start + timedelta(days=1)) == []
+    assert requested_ids == ['faculty@example.com']
+
+
+def test_other_inaccessible_calendar_still_blocks_availability(monkeypatch):
+    def fake_request(method, path, token, **kwargs):
+        if path == '/users/me/calendarList':
+            return {'items': [{'id': 'faculty@example.com', 'primary': True},
+                              {'id': 'shared@example.com', 'accessRole': 'reader'}]}
+        return {'calendars': {'faculty@example.com': {'busy': []},
+                              'shared@example.com': {'errors': [{'reason': 'notFound'}]}}}
+
+    monkeypatch.setattr(calendar_agent, '_request', fake_request)
+    start = datetime(2026, 12, 21, tzinfo=timezone.utc)
+    try:
+        calendar_agent.busy_periods('access', start, start + timedelta(days=1))
+    except calendar_agent.CalendarError as error:
+        assert 'could not check every calendar' in str(error)
+    else:
+        raise AssertionError('An inaccessible shared calendar must block scheduling')
 
 
 def test_calendar_list_scope_error_requests_reconnect(monkeypatch):

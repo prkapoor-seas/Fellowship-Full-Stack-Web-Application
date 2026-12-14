@@ -110,7 +110,8 @@ Workflow changes take effect after they are merged into the default branch.
 ## Interview calendar assistant (Docker Compose)
 
 Faculty can connect their own Google Calendar from an application message thread.
-The assistant checks FreeBusy across every calendar on that Google account,
+The assistant checks FreeBusy across personal and shared calendars on that Google account
+(excluding Google's built-in holiday subscriptions, which do not expose FreeBusy),
 spreads up to three interview times across the
 selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
 offer. Faculty must approve the offer. The student chooses a slot in the same
