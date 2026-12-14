@@ -12,6 +12,7 @@ from cryptography.fernet import Fernet, InvalidToken
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 API_URL = 'https://www.googleapis.com/calendar/v3'
+PROMPT_VERSION = 'calendar-scheduling-v1'
 SCOPES = ('https://www.googleapis.com/auth/calendar.events',
           'https://www.googleapis.com/auth/calendar.events.freebusy')
 

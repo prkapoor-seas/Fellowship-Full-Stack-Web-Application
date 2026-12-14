@@ -121,8 +121,11 @@ before trying to create it again.
 With `GEMINI_API_KEY`, the LLM can also interpret a request such as "offer
 30-minute interviews next week" into a date window and drafts the invitation.
 The request is validated before Calendar is queried; availability,
-authorization, and booking are deterministic backend operations. AI previews
-are limited to five per faculty member per hour. Without Gemini, faculty can
+authorization, and booking are deterministic backend operations. New AI
+scheduling requests are limited to fifteen per faculty member per hour.
+Repeated requests with the same wording, time zone, and interview length reuse
+the cached interpretation and, when slots are unchanged, the draft. Google
+Calendar availability is checked again each time. Without Gemini, faculty can
 enter dates manually and the assistant uses a plain invitation template.
 Leaving both dates and the scheduling request blank searches the next seven
 days. A custom first and last day can span at most 14 days; invalid entries

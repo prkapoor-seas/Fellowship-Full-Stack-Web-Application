@@ -81,7 +81,7 @@ AI_RATE_LIMITS = {
     'faculty_insights': (10, 60),
     'student_recommendations': (3, 60 * 60),
     'fellowship_description': (10, 60 * 60),
-    'calendar_offer_draft': (5, 60 * 60),
+    'calendar_offer_draft': (15, 60 * 60),
 }
 
 
@@ -98,6 +98,13 @@ def _ai_cache_key(operation, resume_data, payload):
     digest.update(b'\0')
     digest.update(json.dumps(payload, sort_keys=True, ensure_ascii=False).encode())
     return digest.hexdigest()
+
+
+def _calendar_cache_key(operation, payload):
+    return _ai_cache_key(operation, b'', {
+        'calendar_prompt_version': calendar_agent.PROMPT_VERSION,
+        **payload,
+    })
 
 
 def _faculty_insights_context(fellowship):
@@ -843,17 +850,42 @@ def preview_interview_offer(application_id):
                      'instruction': instruction}
     try:
         use_ai = False
+        plan_cache_key = None
         if bool(start_date) != bool(end_date):
             raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
         if instruction and not start_date and not end_date:
-            if os.environ.get('GEMINI_API_KEY'):
-                use_ai, _ = consume_ai_rate_limit(
+            if not os.environ.get('GEMINI_API_KEY'):
+                raise calendar_agent.CalendarError('AI scheduling is unavailable. Choose exact dates instead.')
+            try:
+                local_today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
+            except ZoneInfoNotFoundError as exc:
+                raise calendar_agent.CalendarError('Choose a valid time zone.') from exc
+            plan_cache_key = _calendar_cache_key('calendar_plan', {
+                'faculty_net_id': current_user.net_id,
+                'instruction': instruction,
+                'zone_name': zone_name,
+                'default_duration': duration,
+                'local_today': local_today,
+            })
+            cached_plan = get_cached_ai_result(plan_cache_key)
+            if cached_plan is not None:
+                start_date = cached_plan['start_date']
+                end_date = cached_plan['end_date']
+                duration = cached_plan['duration']
+            else:
+                use_ai, retry_after = consume_ai_rate_limit(
                     current_user.net_id, 'calendar_offer_draft',
                     *AI_RATE_LIMITS['calendar_offer_draft'])
-            if not use_ai:
-                raise calendar_agent.CalendarError('AI scheduling is unavailable or rate limited. Choose the dates manually.')
-            start_date, end_date, duration = calendar_agent.interpret_request(
-                instruction, zone_name, duration)
+                if not use_ai:
+                    minutes = max(1, (retry_after + 59) // 60)
+                    raise calendar_agent.CalendarError(
+                        f'AI scheduling limit reached. Try again in about {minutes} minutes, '
+                        'or choose exact dates below.')
+                start_date, end_date, duration = calendar_agent.interpret_request(
+                    instruction, zone_name, duration)
+                cache_ai_result(plan_cache_key, 'calendar_plan', current_user.net_id, {
+                    'start_date': start_date, 'end_date': end_date, 'duration': duration,
+                })
             calendar_form['duration'] = duration
         elif not start_date and not end_date:
             try:
@@ -872,8 +904,26 @@ def preview_interview_offer(application_id):
         slots = calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, busy)
         if not slots:
             raise calendar_agent.CalendarError('No available interview times in that window.')
-        draft = calendar_agent.draft_offer(conversation['fellowship_name'], slots,
-                                           zone_name, duration, instruction, use_ai=use_ai)
+        draft_cache_key = None
+        if plan_cache_key:
+            draft_cache_key = _calendar_cache_key('calendar_message', {
+                'faculty_net_id': current_user.net_id,
+                'application_id': application_id,
+                'fellowship_name': conversation['fellowship_name'],
+                'instruction': instruction,
+                'zone_name': zone_name,
+                'duration': duration,
+                'slots': slots,
+            })
+        cached_draft = get_cached_ai_result(draft_cache_key) if draft_cache_key else None
+        if cached_draft is not None:
+            draft = cached_draft['draft']
+        else:
+            draft = calendar_agent.draft_offer(conversation['fellowship_name'], slots,
+                                               zone_name, duration, instruction, use_ai=use_ai)
+            if draft_cache_key and use_ai:
+                cache_ai_result(draft_cache_key, 'calendar_message', current_user.net_id,
+                                {'draft': draft})
     except calendar_agent.CalendarError as error:
         flash(str(error), 'warning')
         return _render_application_messages(conversation, calendar_form=calendar_form)

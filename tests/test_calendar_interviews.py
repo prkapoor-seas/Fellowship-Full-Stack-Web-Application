@@ -1,4 +1,5 @@
 from datetime import date, datetime, timedelta, timezone
+from contextlib import closing
 import time
 
 from cryptography.fernet import Fernet
@@ -66,6 +67,51 @@ def test_interview_draft_states_length_and_ai_prompt_receives_it(monkeypatch):
                                        'America/New_York', 45, use_ai=True)
     assert 'Interview length: 45 minutes.' in draft
     assert '45 minutes' in prompts[0]
+
+
+def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_path, monkeypatch):
+    path = tmp_path / 'cached-interviews.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setitem(fellowship.AI_RATE_LIMITS, 'calendar_offer_draft', (1, 3600))
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    availability_checks = []
+    monkeypatch.setattr(calendar_agent, 'busy_periods',
+                        lambda *args: availability_checks.append(args) or [])
+    ai_calls = []
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    monkeypatch.setattr(calendar_agent, 'interpret_request',
+                        lambda *args: ai_calls.append('plan') or
+                        (first.isoformat(), first.isoformat(), 30))
+    monkeypatch.setattr(calendar_agent, 'draft_offer',
+                        lambda *args, **kwargs: ai_calls.append('draft') or 'AI invitation')
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    form = {'csrf_token': _csrf(client), 'instruction': 'Interview next week',
+            'duration': '30', 'zone_name': 'America/New_York'}
+
+    first_response = client.post('/messages/100/interviews/preview', data=form)
+    repeated_response = client.post('/messages/100/interviews/preview', data=form)
+    assert b'AI invitation' in first_response.data
+    assert b'AI invitation' in repeated_response.data
+    assert ai_calls == ['plan', 'draft']
+    assert len(availability_checks) == 2  # Calendar availability is never cached.
+    with closing(database.connect(str(path))) as conn:
+        assert conn.execute("SELECT COUNT(*) FROM ai_rate_events WHERE operation = 'calendar_offer_draft'").fetchone()[0] == 1
+
+    limited = client.post('/messages/100/interviews/preview',
+                          data={**form, 'instruction': 'Interview tomorrow'})
+    assert b'AI scheduling limit reached' in limited.data
+    assert b'Try again in about' in limited.data
+    assert b'>Interview tomorrow</textarea>' in limited.data
+    assert ai_calls == ['plan', 'draft']
 
 
 def test_calendar_oauth_state_and_token_storage(client, tmp_path, monkeypatch):
