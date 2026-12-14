@@ -87,7 +87,7 @@ def test_generate_summary_rejects_empty_llm_response(monkeypatch):
         raise AssertionError("Expected an empty LLM response to fail")
 
 
-def test_completed_pr_run_resolves_current_nondraft_pr(monkeypatch):
+def test_completed_pr_run_resolves_current_pr(monkeypatch):
     calls = []
 
     def fake_request(url, token):
@@ -110,20 +110,25 @@ def test_completed_pr_run_resolves_current_nondraft_pr(monkeypatch):
     assert calls == ["https://api.github.test/repos/owner/repo/pulls/12"]
 
 
-def test_completed_pr_run_skips_draft_or_outdated_commit(monkeypatch):
+def test_completed_pr_run_includes_draft_but_skips_stale_or_closed_pr(monkeypatch):
     event = {"workflow_run": {
         "event": "pull_request", "head_sha": "old-commit",
         "pull_requests": [{"number": 12}],
     }}
-    for draft, head_sha in [(True, "old-commit"), (False, "new-commit")]:
+    for state, draft, head_sha, expected in [
+        ("open", True, "old-commit", True),
+        ("open", False, "new-commit", False),
+        ("closed", False, "old-commit", False),
+    ]:
         monkeypatch.setattr(summarize_pr, "github_request", lambda url, token: {
-            "number": 12, "state": "open", "draft": draft,
+            "number": 12, "state": state, "draft": draft,
             "head": {"sha": head_sha},
             "base": {"repo": {"full_name": "owner/repo"}},
         })
-        assert summarize_pr.get_current_pull_request(
+        result = summarize_pr.get_current_pull_request(
             event, "https://api.github.test", "owner/repo", "token"
-        ) is None
+        )
+        assert (result is not None) == expected
 
 
 def test_completed_pr_run_finds_fork_pr_without_embedded_association(monkeypatch):

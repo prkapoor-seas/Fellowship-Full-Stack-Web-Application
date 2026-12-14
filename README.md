@@ -92,13 +92,15 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 ## Pull request AI summaries
 
 The `PR LLM Summary` GitHub Actions workflow runs after the `Tests` workflow
-completes for a non-draft pull request. It sends a bounded representation of
-the current PR patches to Gemini and creates or updates one summary comment.
-Runs for outdated PR commits are skipped.
+completes for an open pull request, including a draft. It sends a bounded
+representation of the current PR patches to Gemini and creates or updates one
+summary comment. Runs for outdated PR commits and closed PRs are skipped.
 
 Add `GEMINI_API_KEY` under **Repository Settings → Secrets and variables →
 Actions → Repository secrets**. You can optionally add a repository variable
 named `GEMINI_MODEL`; otherwise the workflow uses `gemini-3.5-flash-lite`.
+The local `.env` key is not available to GitHub Actions; the repository secret
+must be configured separately.
 
 The workflow uses `workflow_run` because GitHub blocks `pull_request_target`
 by default for public repositories. It runs the summary script from the trusted
