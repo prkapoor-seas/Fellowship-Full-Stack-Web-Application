@@ -117,6 +117,13 @@ selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
 offer. Faculty must approve the offer. The student chooses a slot in the same
 thread; the app rechecks availability and creates a private, busy Google event
 with a student invitation. Rejected applications cannot offer or book times.
+Only one offer can be open at a time. Students can decline all proposed times
+and leave an optional note; faculty see this in Messages and can propose new
+times. After a student books an interview, the assistant stops offering more
+meetings for that application. New searches use US time zones (Eastern,
+Central, Mountain, or Pacific). Existing booked times still display in their
+original time zone. Decline notifications appear in Messages; they are not
+emailed to faculty.
 If Google creates an event but the app does not receive a confirmation, the
 student can resume the booking after one minute; the app checks for the event
 before trying to create it again.
@@ -149,10 +156,11 @@ send email to faculty; faculty messages to students use the existing mailer.
    `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
    and set `CALENDAR_TOKEN_KEY`. Keep this key: changing it requires faculty to
    reconnect their calendars. Never commit OAuth credentials or refresh tokens.
-3. Apply the migration once to an existing Compose database:
+3. Apply the migrations once to an existing Compose database:
 
    ```bash
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/003_calendar_interviews.sql
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/004_interview_declines.sql
    docker compose up -d --build web
    ```
 

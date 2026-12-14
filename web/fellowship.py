@@ -753,6 +753,10 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
             preview = stored
     offers = calendar_store.offers_for_application(
         conversation['application_id'], current_user.net_id)
+    scheduling_state = calendar_store.scheduling_state(offers)
+    if scheduling_state != 'ready' and current_user.role == 'faculty':
+        preview = None
+        session.pop('interview_preview', None)
     availability_error = False
     if (current_user.role == 'student' and conversation['status'] != 'rejected'
             and offers):
@@ -768,6 +772,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            calendar_reconnect_required=bool(encrypted and not connected),
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
+                           calendar_scheduling_state=scheduling_state,
                            calendar_form=calendar_form or {},
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
@@ -787,10 +792,10 @@ def _refresh_offer_availability(offers, faculty_net_id):
     if not encrypted or not slots:
         return True
     try:
-        token = calendar_agent.access_token(encrypted)
+        token = calendar_agent.access_token(encrypted, 6)
         busy = calendar_agent.busy_periods(
             token, min(datetime.fromisoformat(slot['start']) for slot in slots),
-            max(datetime.fromisoformat(slot['end']) for slot in slots))
+            max(datetime.fromisoformat(slot['end']) for slot in slots), 6)
         now = datetime.now(timezone.utc)
         for offer in open_offers:
             offer['available_slots'] = [
@@ -871,6 +876,10 @@ def preview_interview_offer(application_id):
         return 'Conversation not found', 404
     if conversation['status'] == 'rejected':
         return 'Conversation closed', 409
+    if calendar_store.scheduling_state(
+            calendar_store.offers_for_application(application_id, current_user.net_id)) != 'ready':
+        flash('Wait for the student to respond to the current offer, or review the booked interview.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
     encrypted = calendar_store.get_connection(current_user.net_id)
     if not encrypted:
         flash('Connect Google Calendar first.', 'warning')
@@ -886,6 +895,8 @@ def preview_interview_offer(application_id):
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
     try:
+        if zone_name not in calendar_agent.SCHEDULING_ZONES:
+            raise calendar_agent.CalendarError('Choose a supported US time zone for interviews.')
         slot_count = calendar_agent.validate_slot_count(slot_count)
         use_ai = False
         plan_cache_key = None
@@ -993,6 +1004,15 @@ def send_interview_offer(application_id):
             or preview['faculty_net_id'] != current_user.net_id
             or datetime.now(timezone.utc).timestamp() - preview['created_at'] > 900):
         return 'Interview preview expired; generate it again', 400
+    if preview['zone_name'] not in calendar_agent.SCHEDULING_ZONES:
+        session.pop('interview_preview', None)
+        flash('Choose a supported US time zone and find new interview times.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    if calendar_store.scheduling_state(
+            calendar_store.offers_for_application(application_id, current_user.net_id)) != 'ready':
+        session.pop('interview_preview', None)
+        flash('Another interview offer is already open or an interview has been booked.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
     body = request.form.get('body', '').strip()
     if not body or len(body) > 5000:
         return 'Offer message must contain 1 to 5000 characters', 400
@@ -1020,9 +1040,30 @@ def send_interview_offer(application_id):
     if result is None:
         return 'Conversation not found', 404
     if result is False:
-        return 'Conversation closed', 409
+        flash('The interview status changed. Reload this conversation before proposing times.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
     session.pop('interview_preview', None)
     flash('Interview offer sent to the student and queued for email.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
+
+
+@app.route('/messages/<int:application_id>/interviews/<offer_id>/decline', methods=['POST'])
+@role_required('student')
+def decline_interview_offer(application_id, offer_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    try:
+        result = calendar_store.decline_offer(
+            application_id, offer_id, current_user.net_id, request.form.get('reason', ''))
+    except ValueError as error:
+        flash(str(error), 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    if result is None:
+        return 'Interview offer not found', 404
+    if result is False:
+        flash('These interview times can no longer be declined.', 'warning')
+    else:
+        flash('Faculty was notified in Messages. They can propose new times.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 

@@ -164,6 +164,177 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     assert ai_calls == ['plan', 'draft']
 
 
+def test_messages_load_with_preview_saved_before_slot_counts(client, tmp_path, monkeypatch):
+    path = tmp_path / 'legacy-preview.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    start = datetime.combine(first, datetime.min.time(), timezone.utc) + timedelta(hours=14)
+    with client.session_transaction() as session:
+        session['interview_preview'] = {
+            'application_id': 100, 'faculty_net_id': 'faculty1',
+            'created_at': datetime.now(timezone.utc).timestamp(),
+            'slots': [{'start': start.isoformat(),
+                       'end': (start + timedelta(minutes=30)).isoformat()}],
+            'zone_name': 'America/New_York', 'start_date': first.isoformat(),
+            'end_date': first.isoformat(), 'duration': 30, 'draft': 'Please choose a time.',
+        }
+    response = client.get('/messages/100')
+    assert response.status_code == 200
+    assert b'Review 1 proposed times' in response.data
+
+
+def test_student_messages_bound_live_calendar_checks(client, tmp_path, monkeypatch):
+    path = tmp_path / 'bounded-availability.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    slot = {'start': start.isoformat(),
+            'end': (start + timedelta(minutes=30)).isoformat()}
+    calendar_store.create_offer(100, 'faculty1', [slot],
+                                'America/New_York', 'Interview?')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    calls = []
+    monkeypatch.setattr(calendar_agent, 'access_token',
+                        lambda encrypted, timeout: calls.append(('token', timeout)) or 'access')
+    monkeypatch.setattr(calendar_agent, 'busy_periods',
+                        lambda token, first, last, timeout: calls.append(('busy', timeout)) or [])
+    _login(client, monkeypatch, 'student1', 'student')
+    response = client.get('/messages/100')
+    assert response.status_code == 200
+    assert b'Choose this time' in response.data
+    assert calls == [('token', 6), ('busy', 6)]
+
+
+def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path, monkeypatch):
+    path = tmp_path / 'declined-interview.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    first = date.today() + timedelta(days=2)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    start = datetime.combine(first, datetime.min.time(), timezone.utc) + timedelta(hours=15)
+    slot = {'start': start.isoformat(),
+            'end': (start + timedelta(minutes=30)).isoformat()}
+    offer_id = calendar_store.create_offer(100, 'faculty1', [slot],
+                                           'America/New_York', 'Please choose a time.')
+    assert calendar_store.create_offer(100, 'faculty1', [slot],
+                                       'America/New_York', 'Duplicate') is False
+
+    _login(client, monkeypatch, 'student1', 'student')
+    token = _csrf(client)
+    assert b'Decline times and request new options' in client.get('/messages/100').data
+    assert client.post(f'/messages/100/interviews/{offer_id}/decline',
+                       data={'reason': 'Afternoons work'}).status_code == 400
+    response = client.post(f'/messages/100/interviews/{offer_id}/decline',
+                           data={'csrf_token': token, 'reason': 'Afternoons work'},
+                           follow_redirects=True)
+    assert response.status_code == 200
+    assert b'You asked the faculty member for new times' in response.data
+    assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'declined'
+    messages = database.get_application_conversation(100, 'faculty1')['messages']
+    assert len(messages) == 2
+    assert messages[-1]['body'].endswith('Note from student: Afternoons work')
+    assert messages[-1]['email_status'] == 'skipped'
+    client.post(f'/messages/100/interviews/{offer_id}/decline', data={'csrf_token': token})
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+    assert calendar_store.decline_offer(100, offer_id, 'other') is None
+
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    assert b'Interview times declined' in client.get('/messages').data
+    assert b'Find available times' in client.get('/messages/100').data
+    preview = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': token, 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '30',
+        'zone_name': 'America/New_York',
+    })
+    assert preview.status_code == 200
+    assert b'Proposed times' in preview.data
+    sent = client.post('/messages/100/interviews/send', data={
+        'csrf_token': token, 'body': 'New options for your interview.'},
+        follow_redirects=True)
+    assert sent.status_code == 200
+    assert b'Waiting for the student' in sent.data
+    assert [offer['status'] for offer in calendar_store.offers_for_application(100, 'faculty1')] == [
+        'offered', 'declined']
+    assert b'Find available times' not in sent.data
+    blocked = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': token, 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '30',
+        'zone_name': 'America/New_York',
+    }, follow_redirects=True)
+    assert b'Wait for the student to respond' in blocked.data
+
+
+def test_booked_interview_blocks_follow_up_offers_and_ist(client, tmp_path, monkeypatch):
+    path = tmp_path / 'booked-interview.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    first = date.today() + timedelta(days=2)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    start = datetime.combine(first, datetime.min.time(), timezone.utc) + timedelta(hours=15)
+    slot = {'start': start.isoformat(),
+            'end': (start + timedelta(minutes=30)).isoformat()}
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    token = _csrf(client)
+    invalid_zone = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': token, 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '30', 'zone_name': 'Asia/Kolkata',
+    })
+    assert b'Choose a supported US time zone' in invalid_zone.data
+    assert b'India (Kolkata)' not in invalid_zone.data
+
+    offer_id = calendar_store.create_offer(100, 'faculty1', [slot],
+                                           'America/New_York', 'Please choose a time.')
+    assert calendar_store.claim_slot(100, offer_id, 'student1', 0)
+    calendar_store.finish_booking(offer_id, offer_id)
+    assert calendar_store.create_offer(100, 'faculty1', [slot],
+                                       'America/New_York', 'Another offer') is False
+    page = client.get('/messages/100')
+    assert b'No further interview offers can be sent' in page.data
+    assert b'Find available times' not in page.data
+    blocked = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': token, 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '30',
+        'zone_name': 'America/New_York',
+    }, follow_redirects=True)
+    assert b'No further interview offers can be sent' in blocked.data
+    with client.session_transaction() as session:
+        session['interview_preview'] = {
+            'application_id': 100, 'faculty_net_id': 'faculty1',
+            'created_at': datetime.now(timezone.utc).timestamp(),
+            'slots': [slot], 'zone_name': 'America/New_York', 'draft': 'Another offer',
+        }
+    stale_send = client.post('/messages/100/interviews/send', data={
+        'csrf_token': token, 'body': 'Another offer',
+    }, follow_redirects=True)
+    assert b'Another interview offer is already open or an interview has been booked' in stale_send.data
+    assert len(calendar_store.offers_for_application(100, 'faculty1')) == 1
+    assert calendar_store.decline_offer(100, offer_id, 'student1') is False
+
+
 def test_calendar_oauth_state_and_token_storage(client, tmp_path, monkeypatch):
     path = tmp_path / 'oauth.sqlite'
     _create_database(path)
@@ -407,7 +578,7 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
     monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
     monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Please choose a time.')
     created = []

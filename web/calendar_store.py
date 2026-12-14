@@ -4,6 +4,7 @@ import json
 import uuid
 import time
 from contextlib import closing
+from datetime import datetime, timezone
 
 import database
 from db_connection import is_postgres
@@ -65,6 +66,17 @@ def offers_for_application(application_id, user_net_id):
         return [dict(row, slots=json.loads(row['slots_json'])) for row in rows]
 
 
+def scheduling_state(offers):
+    statuses = {offer['status'] for offer in offers or []}
+    if 'booked' in statuses:
+        return 'booked'
+    if 'booking' in statuses:
+        return 'booking'
+    if 'offered' in statuses:
+        return 'offered'
+    return 'ready'
+
+
 def create_offer(application_id, faculty_net_id, slots, zone_name, message):
     """Create the offer and student message together under the application lock."""
     offer_id = uuid.uuid4().hex
@@ -76,20 +88,50 @@ def create_offer(application_id, faculty_net_id, slots, zone_name, message):
         if conversation['status'] == 'rejected':
             return False
         existing = conn.execute('''SELECT 1 FROM interview_offers
-            WHERE application_id = ? AND status IN ('booking','booked') LIMIT 1''',
+            WHERE application_id = ? AND status IN ('offered','booking','booked') LIMIT 1''',
             (application_id,)).fetchone()
         if existing:
             return False
         conn.execute('''INSERT INTO interview_offers
-            (offer_id, application_id, faculty_net_id, slots_json, zone_name)
-            VALUES (?, ?, ?, ?, ?)''',
-            (offer_id, application_id, faculty_net_id, json.dumps(slots), zone_name))
+            (offer_id, application_id, faculty_net_id, slots_json, zone_name, created_at)
+            VALUES (?, ?, ?, ?, ?, ?)''',
+            (offer_id, application_id, faculty_net_id, json.dumps(slots), zone_name,
+             datetime.now(timezone.utc).strftime('%Y-%m-%d %H:%M:%S.%f')))
         conn.execute('''INSERT INTO application_messages
             (application_id, sender_net_id, recipient_net_id, body, email_status)
             VALUES (?, ?, ?, ?, 'pending')''',
             (application_id, faculty_net_id, conversation['student_net_id'], message))
         conn.commit()
     return offer_id
+
+
+def decline_offer(application_id, offer_id, student_net_id, reason=''):
+    """Decline an open offer and notify faculty in the application conversation."""
+    reason = reason.strip()
+    if len(reason) > 500:
+        raise ValueError('Keep the note to 500 characters or fewer.')
+    with closing(_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conversation = database._conversation(conn, application_id, student_net_id, lock=True)
+        if not conversation or conversation['student_net_id'] != student_net_id:
+            return None
+        if conversation['status'] == 'rejected':
+            return False
+        row = conn.execute('''SELECT status FROM interview_offers
+            WHERE application_id = ? AND offer_id = ? AND faculty_net_id = ?''',
+            (application_id, offer_id, conversation['faculty_net_id'])).fetchone()
+        if not row or row['status'] != 'offered':
+            return False
+        conn.execute("UPDATE interview_offers SET status = 'declined' WHERE offer_id = ?",
+                     (offer_id,))
+        body = ('Interview times declined. Please propose new times.'
+                + (f' Note from student: {reason}' if reason else ''))
+        conn.execute('''INSERT INTO application_messages
+            (application_id, sender_net_id, recipient_net_id, body, email_status)
+            VALUES (?, ?, ?, ?, 'skipped')''',
+            (application_id, student_net_id, conversation['faculty_net_id'], body))
+        conn.commit()
+    return True
 
 
 def claim_slot(application_id, offer_id, student_net_id, slot_index):

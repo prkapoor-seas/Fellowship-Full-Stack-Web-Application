@@ -2226,6 +2226,11 @@ th.sortable.desc::after {
 .interview-panel h2 { margin-top: 0; }
 .interview-offer { padding: 1rem 0; border-top: 1px solid #e4ebf2; }
 .interview-choice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem 0; }
+.interview-decline { margin-top: 1rem; padding: 1rem; border-radius: 10px; background: #f5f7fa; }
+.interview-decline summary { cursor: pointer; font-weight: 700; color: #315fa5; }
+.interview-decline form { display: grid; gap: .65rem; margin-top: .8rem; }
+.interview-decline textarea { width: 100%; box-sizing: border-box; padding: .65rem; border: 1px solid #c9d8e5; border-radius: 8px; font: inherit; }
+.interview-decline button { justify-self: start; }
 .schedule-assistant { background: linear-gradient(180deg, #f4f8ff 0, #fff 12rem); }
 .assistant-heading { display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: .75rem; }
 .assistant-heading h2 { margin: .2rem 0 .5rem; }

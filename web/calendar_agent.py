@@ -15,6 +15,8 @@ TOKEN_URL = 'https://oauth2.googleapis.com/token'
 API_URL = 'https://www.googleapis.com/calendar/v3'
 PROMPT_VERSION = 'calendar-scheduling-v2'
 MAX_SLOTS = 10
+SCHEDULING_ZONES = ('America/New_York', 'America/Chicago',
+                    'America/Denver', 'America/Los_Angeles')
 SCOPES = ('https://www.googleapis.com/auth/calendar.events',
           'https://www.googleapis.com/auth/calendar.events.freebusy',
           'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
@@ -66,7 +68,7 @@ def exchange_code(code, redirect_uri):
     return cipher().encrypt(token.encode()).decode()
 
 
-def access_token(encrypted_refresh_token):
+def access_token(encrypted_refresh_token, timeout=15):
     try:
         refresh_token = cipher().decrypt(encrypted_refresh_token.encode()).decode()
     except InvalidToken as exc:
@@ -80,18 +82,18 @@ def access_token(encrypted_refresh_token):
             'client_id': os.environ['GOOGLE_CLIENT_ID'],
             'client_secret': os.environ['GOOGLE_CLIENT_SECRET'],
             'grant_type': 'refresh_token',
-        }, timeout=15)
+        }, timeout=timeout)
         response.raise_for_status()
         return response.json()['access_token']
     except (requests.RequestException, ValueError, KeyError) as exc:
         raise CalendarError('Calendar access expired. Ask the faculty member to reconnect Google Calendar.') from exc
 
 
-def _request(method, path, token, **kwargs):
+def _request(method, path, token, timeout=15, **kwargs):
     try:
         response = requests.request(method, API_URL + path,
                                     headers={'Authorization': f'Bearer {token}'},
-                                    timeout=15, **kwargs)
+                                    timeout=timeout, **kwargs)
         response.raise_for_status()
         return response.json()
     except requests.HTTPError as exc:
@@ -119,7 +121,7 @@ def _request(method, path, token, **kwargs):
         raise CalendarError('Google Calendar could not complete this request. Please try again.') from exc
 
 
-def calendar_ids(token):
+def calendar_ids(token, timeout=15):
     """Return calendars that can represent a person's availability."""
     ids = []
     page_token = None
@@ -127,7 +129,7 @@ def calendar_ids(token):
         params = {'maxResults': 250, 'showHidden': 'true'}
         if page_token:
             params['pageToken'] = page_token
-        data = _request('GET', '/users/me/calendarList', token, params=params)
+        data = _request('GET', '/users/me/calendarList', token, params=params, timeout=timeout)
         for calendar in data.get('items', []):
             identifier = calendar.get('id')
             # Google's built-in holiday feeds are read-only subscriptions. FreeBusy
@@ -144,13 +146,13 @@ def calendar_ids(token):
     return ids
 
 
-def busy_periods(token, start, end):
+def busy_periods(token, start, end, timeout=15):
     """Combine Busy intervals from availability calendars; fail if one cannot be checked."""
-    identifiers = calendar_ids(token)
+    identifiers = calendar_ids(token, timeout=timeout)
     busy = []
     for offset in range(0, len(identifiers), 50):
         batch = identifiers[offset:offset + 50]
-        data = _request('POST', '/freeBusy', token, json={
+        data = _request('POST', '/freeBusy', token, timeout=timeout, json={
             'timeMin': start.isoformat(), 'timeMax': end.isoformat(),
             'items': [{'id': identifier} for identifier in batch],
         })

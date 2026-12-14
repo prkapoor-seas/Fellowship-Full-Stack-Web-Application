@@ -75,8 +75,12 @@
             {% else %}<p>Refresh this page after one minute if booking does not finish.</p>{% endif %}
           {% elif offer.status == 'cancelled' %}
             <strong>Offer closed</strong>
+          {% elif offer.status == 'declined' %}
+            <strong>Interview times declined</strong>
+            <p>{% if current_user.role == 'faculty' %}The student could not use these times. You can propose new options below.{% else %}You asked the faculty member for new times.{% endif %}</p>
           {% else %}
             <strong>Available choices</strong>
+            {% if current_user.role == 'faculty' %}<p>Waiting for the student to choose a time or ask for new options.</p>{% endif %}
             {% for slot in offer.slots %}
             <div class="interview-choice">
               <span>{{ format_calendar_slot(slot, offer.zone_name) }}</span>
@@ -91,6 +95,17 @@
               {% endif %}
             </div>
             {% endfor %}
+            {% if current_user.role == 'student' and conversation.status != 'rejected' %}
+            <details class="interview-decline">
+              <summary>None of these times work?</summary>
+              <form method="post" action="{{ url_for('decline_interview_offer', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+                <label for="decline-reason-{{ offer.offer_id }}">Optional note for faculty</label>
+                <textarea id="decline-reason-{{ offer.offer_id }}" name="reason" maxlength="500" rows="2" placeholder="Tell the faculty member when you are available"></textarea>
+                <button type="submit" class="btn btn--secondary">Decline times and request new options</button>
+              </form>
+            </details>
+            {% endif %}
           {% endif %}
         </div>
         {% endfor %}
@@ -105,7 +120,13 @@
           </div>
           {% if calendar_connected %}<span class="assistant-connected">Google Calendar connected</span>{% endif %}
         </div>
-        {% if not calendar_configured %}
+        {% if calendar_scheduling_state == 'booked' %}
+          <p>An interview is booked. No further interview offers can be sent for this application.</p>
+        {% elif calendar_scheduling_state == 'booking' %}
+          <p>The student is confirming an interview. New times can be proposed only if that booking does not complete.</p>
+        {% elif calendar_scheduling_state == 'offered' %}
+          <p>Waiting for the student to choose a time or decline the current offer. You can propose new times after they decline.</p>
+        {% elif not calendar_configured %}
           <p>Google Calendar is not configured for this Docker deployment yet.</p>
         {% elif not calendar_connected %}
           {% if calendar_reconnect_required %}
@@ -156,7 +177,6 @@
                   <option value="America/Chicago" {% if calendar_form.get('zone_name') == 'America/Chicago' %}selected{% endif %}>Central</option>
                   <option value="America/Denver" {% if calendar_form.get('zone_name') == 'America/Denver' %}selected{% endif %}>Mountain</option>
                   <option value="America/Los_Angeles" {% if calendar_form.get('zone_name') == 'America/Los_Angeles' %}selected{% endif %}>Pacific</option>
-                  <option value="Asia/Kolkata" {% if calendar_form.get('zone_name') == 'Asia/Kolkata' %}selected{% endif %}>India (Kolkata)</option>
                 </select>
               </label>
             </div>
@@ -175,7 +195,7 @@
           <div class="interview-preview" id="interview-preview" role="status">
             <span class="assistant-eyebrow">Availability checked</span>
             <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
-            {% if calendar_preview.slots|length < calendar_preview.slot_count %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. Choose more dates to find additional times.</p>{% endif %}
+            {% if calendar_preview.slots|length < calendar_preview.get('slot_count', calendar_preview.slots|length) %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. Choose more dates to find additional times.</p>{% endif %}
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
             <p>These times are visible to you now. Click Find available times again after changing your calendar. The student can choose a time after you send the offer; no calendar event is created until then.</p>
             <h4>Proposed times</h4>
@@ -220,8 +240,7 @@
         const select = document.getElementById('interview-zone');
         if (!select || select.dataset.previous) return;
         const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
-        const zone = detected === 'Asia/Calcutta' ? 'Asia/Kolkata' : detected;
-        if (Array.from(select.options).some(option => option.value === zone)) select.value = zone;
+        if (Array.from(select.options).some(option => option.value === detected)) select.value = detected;
       });
     </script>
     {% endif %}
