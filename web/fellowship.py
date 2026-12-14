@@ -10,6 +10,9 @@ import random
 import secrets
 import hmac
 import logging
+from datetime import date, datetime, time, timedelta, timezone
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 import pymupdf
 from itsdangerous import URLSafeTimedSerializer
@@ -45,6 +48,8 @@ from email.mime.multipart import MIMEMultipart
 import smtplib
 
 import requests
+import calendar_agent
+import calendar_store
 from bs4 import BeautifulSoup
 from resume_insights_chain import (
     AI_PROMPT_VERSION,
@@ -76,6 +81,7 @@ AI_RATE_LIMITS = {
     'faculty_insights': (10, 60),
     'student_recommendations': (3, 60 * 60),
     'fellowship_description': (10, 60 * 60),
+    'calendar_offer_draft': (5, 60 * 60),
 }
 
 
@@ -728,8 +734,229 @@ def application_messages(application_id):
         else:
             flash('Message sent. The email copy to the student is queued.', 'success')
         return redirect(url_for('application_messages', application_id=application_id))
+    return _render_application_messages(conversation)
+
+
+def _render_application_messages(conversation, preview=None):
+    offers = calendar_store.offers_for_application(
+        conversation['application_id'], current_user.net_id)
+    connected = (current_user.role == 'faculty'
+                 and calendar_store.get_connection(current_user.net_id) is not None)
     return render_template('application_messages.html', conversation=conversation,
-                           csrf_token=_message_csrf_token())
+                           csrf_token=_message_csrf_token(), interview_offers=offers,
+                           calendar_connected=connected,
+                           calendar_configured=calendar_agent.configured(),
+                           calendar_preview=preview,
+                           calendar_now=datetime.now(timezone.utc).isoformat(),
+                           calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
+                           format_calendar_slot=calendar_agent.format_slot)
+
+
+@app.route('/calendar/connect')
+@role_required('faculty')
+def calendar_connect():
+    if not calendar_agent.configured():
+        flash('Google Calendar is not configured for this Docker deployment.', 'warning')
+        return redirect(url_for('messages_inbox'))
+    state = secrets.token_urlsafe(32)
+    session['calendar_oauth_state'] = state
+    session['calendar_oauth_faculty'] = current_user.net_id
+    redirect_uri = os.environ['GOOGLE_OAUTH_REDIRECT_URI']
+    session['calendar_oauth_redirect_uri'] = redirect_uri
+    return redirect(calendar_agent.AUTH_URL + '?' + urlencode({
+        'client_id': os.environ['GOOGLE_CLIENT_ID'],
+        'redirect_uri': redirect_uri,
+        'response_type': 'code',
+        'scope': ' '.join(calendar_agent.SCOPES),
+        'state': state,
+        'access_type': 'offline',
+        'prompt': 'consent',
+    }))
+
+
+@app.route('/calendar/callback')
+@role_required('faculty')
+def calendar_callback():
+    expected = session.pop('calendar_oauth_state', None)
+    redirect_uri = session.pop('calendar_oauth_redirect_uri', None)
+    faculty_net_id = session.pop('calendar_oauth_faculty', None)
+    if (not expected or faculty_net_id != current_user.net_id
+            or not hmac.compare_digest(request.args.get('state', ''), expected)):
+        return 'Invalid calendar authorization state', 400
+    if not request.args.get('code') or not redirect_uri:
+        flash('Google Calendar connection was cancelled.', 'warning')
+        return redirect(url_for('messages_inbox'))
+    try:
+        ciphertext = calendar_agent.exchange_code(request.args['code'], redirect_uri)
+        calendar_store.save_connection(current_user.net_id, ciphertext)
+    except calendar_agent.CalendarError as error:
+        flash(str(error), 'danger')
+    else:
+        flash('Google Calendar connected. You can now propose interview times.', 'success')
+    return redirect(url_for('messages_inbox'))
+
+
+@app.route('/calendar/disconnect', methods=['POST'])
+@role_required('faculty')
+def calendar_disconnect():
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    calendar_store.disconnect(current_user.net_id)
+    flash('Google Calendar disconnected. Existing calendar events remain in place.', 'success')
+    return redirect(url_for('messages_inbox'))
+
+
+@app.route('/messages/<int:application_id>/interviews/preview', methods=['POST'])
+@role_required('faculty')
+def preview_interview_offer(application_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    if not calendar_agent.configured():
+        return 'Google Calendar is not configured', 503
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    if not conversation or conversation['faculty_net_id'] != current_user.net_id:
+        return 'Conversation not found', 404
+    if conversation['status'] == 'rejected':
+        return 'Conversation closed', 409
+    encrypted = calendar_store.get_connection(current_user.net_id)
+    if not encrypted:
+        flash('Connect Google Calendar first.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    start_date = request.form.get('start_date', '')
+    end_date = request.form.get('end_date', '')
+    duration = request.form.get('duration', '30')
+    zone_name = request.form.get('zone_name', 'America/New_York')
+    instruction = request.form.get('instruction', '')[:500]
+    try:
+        use_ai = False
+        if os.environ.get('GEMINI_API_KEY'):
+            use_ai, _ = consume_ai_rate_limit(
+                current_user.net_id, 'calendar_offer_draft',
+                *AI_RATE_LIMITS['calendar_offer_draft'])
+        if instruction and not start_date and not end_date:
+            if not use_ai:
+                raise calendar_agent.CalendarError('AI scheduling is unavailable or rate limited. Choose the dates manually.')
+            start_date, end_date, duration = calendar_agent.interpret_request(
+                instruction, zone_name)
+        # Validate the window before making an external request.
+        calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [])
+        zone = ZoneInfo(zone_name)
+        begin = datetime.combine(date.fromisoformat(start_date), time.min, zone).astimezone(timezone.utc)
+        end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
+        token = calendar_agent.access_token(encrypted)
+        busy = calendar_agent.busy_periods(token, begin, end)
+        slots = calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, busy)
+        if not slots:
+            raise calendar_agent.CalendarError('No available interview times in that window.')
+        draft = calendar_agent.draft_offer(conversation['fellowship_name'], slots,
+                                           zone_name, instruction, use_ai=use_ai)
+    except calendar_agent.CalendarError as error:
+        flash(str(error), 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    session['interview_preview'] = {'application_id': application_id,
+                                    'faculty_net_id': current_user.net_id,
+                                    'slots': slots, 'zone_name': zone_name,
+                                    'created_at': datetime.now(timezone.utc).timestamp()}
+    return _render_application_messages(conversation, preview={'slots': slots,
+                                                                  'zone_name': zone_name,
+                                                                  'start_date': start_date,
+                                                                  'end_date': end_date,
+                                                                  'duration': duration,
+                                                                  'draft': draft})
+
+
+@app.route('/messages/<int:application_id>/interviews/send', methods=['POST'])
+@role_required('faculty')
+def send_interview_offer(application_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    preview = session.pop('interview_preview', None)
+    if (not preview or preview['application_id'] != application_id
+            or preview['faculty_net_id'] != current_user.net_id
+            or datetime.now(timezone.utc).timestamp() - preview['created_at'] > 900):
+        return 'Interview preview expired; generate it again', 400
+    body = request.form.get('body', '').strip()
+    if not body or len(body) > 5000:
+        return 'Offer message must contain 1 to 5000 characters', 400
+    try:
+        encrypted = calendar_store.get_connection(current_user.net_id)
+        if not encrypted:
+            raise calendar_agent.CalendarError('Connect Google Calendar first.')
+        token = calendar_agent.access_token(encrypted)
+        slots = preview['slots']
+        if any(datetime.fromisoformat(slot['start']) <= datetime.now(timezone.utc)
+               for slot in slots):
+            raise calendar_agent.CalendarError('These interview times have passed. Generate new times.')
+        busy = calendar_agent.busy_periods(
+            token, datetime.fromisoformat(slots[0]['start']),
+            max(datetime.fromisoformat(slot['end']) for slot in slots))
+        if any(datetime.fromisoformat(slot['start']) < busy_end
+               and datetime.fromisoformat(slot['end']) > busy_start
+               for slot in slots for busy_start, busy_end in busy):
+            raise calendar_agent.CalendarError('Availability changed. Generate new interview times.')
+        result = calendar_store.create_offer(application_id, current_user.net_id,
+                                             slots, preview['zone_name'], body)
+    except calendar_agent.CalendarError as error:
+        flash(str(error), 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    if result is None:
+        return 'Conversation not found', 404
+    if result is False:
+        return 'Conversation closed', 409
+    flash('Interview offer sent to the student and queued for email.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
+
+
+@app.route('/messages/<int:application_id>/interviews/<offer_id>/book', methods=['POST'])
+@role_required('student')
+def book_interview_slot(application_id, offer_id):
+    if not _valid_message_csrf():
+        return 'Invalid form token', 400
+    try:
+        slot_index = int(request.form.get('slot_index', '-1'))
+    except ValueError:
+        return 'Invalid interview slot', 400
+    claim = calendar_store.claim_slot(application_id, offer_id,
+                                     current_user.net_id, slot_index)
+    if claim is None:
+        return 'Interview offer not found or already booked', 404
+    if claim is False:
+        return 'Conversation closed', 409
+    event_attempted = False
+    try:
+        encrypted = calendar_store.get_connection(claim['faculty_net_id'])
+        if not encrypted:
+            raise calendar_agent.CalendarError('Faculty calendar is disconnected.')
+        token = calendar_agent.access_token(encrypted)
+        slot = claim['slot']
+        if claim['recovering']:
+            existing = calendar_agent.get_event(token, offer_id)
+            if existing:
+                if not calendar_agent.event_matches(existing, claim['student_email'], slot):
+                    flash('This calendar event needs faculty review before booking can continue.', 'warning')
+                    return redirect(url_for('application_messages', application_id=application_id))
+                calendar_store.finish_booking(offer_id, offer_id)
+                flash('Interview booking confirmed.', 'success')
+                return redirect(url_for('application_messages', application_id=application_id))
+        busy = calendar_agent.busy_periods(
+            token, datetime.fromisoformat(slot['start']),
+            datetime.fromisoformat(slot['end']))
+        if busy or datetime.fromisoformat(slot['start']) <= datetime.now(timezone.utc):
+            raise calendar_agent.CalendarError('That time is no longer available. Ask faculty for new times.')
+        event_id = offer_id  # A stable ID prevents duplicate Google events on retry.
+        event_attempted = True
+        calendar_agent.create_event(token, event_id, claim['student_email'],
+                                    claim['fellowship_name'], slot)
+        calendar_store.finish_booking(offer_id, event_id)
+    except calendar_agent.CalendarError as error:
+        if not event_attempted:
+            calendar_store.release_slot(offer_id)
+            flash(str(error), 'warning')
+        else:
+            flash('Calendar booking could not be confirmed. Wait one minute, then resume the booking.', 'warning')
+    else:
+        flash('Interview booked. Google Calendar will send an invitation.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
 
 
 @app.route('/messages/<int:application_id>/<int:message_id>/retry-email', methods=['POST'])

@@ -105,6 +105,53 @@ by default for public repositories. It runs the summary script from the trusted
 default branch and never executes PR code with the Gemini key or write token.
 Workflow changes take effect after they are merged into the default branch.
 
+## Interview calendar assistant (Docker Compose)
+
+Faculty can connect their own Google Calendar from an application message thread.
+The assistant checks FreeBusy, spreads up to three interview times across the
+selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
+offer. Faculty must approve the offer. The student chooses a slot in the same
+thread; the app rechecks availability and creates a private, busy Google event
+with a student invitation. Rejected applications cannot offer or book times.
+If Google creates an event but the app does not receive a confirmation, the
+student can resume the booking after one minute; the app checks for the event
+before trying to create it again.
+With `GEMINI_API_KEY`, the LLM can also interpret a request such as "offer
+30-minute interviews next week" into a date window and drafts the invitation.
+The request is validated before Calendar is queried; availability,
+authorization, and booking are deterministic backend operations. AI previews
+are limited to five per faculty member per hour. Without Gemini, faculty can
+enter dates manually and the assistant uses a plain invitation template.
+Student replies still do not
+send email to faculty; faculty messages to students use the existing mailer.
+
+1. In Google Cloud, enable the Google Calendar API, configure the OAuth consent
+   screen, and create a **Web application** OAuth client. Add
+   `http://localhost:8080/calendar/callback` as an authorized redirect URI.
+   If the app is in testing mode, add the faculty Google account as a test user.
+2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
+   `GOOGLE_OAUTH_REDIRECT_URI` in the gitignored `.env`. Generate a separate
+   encryption key with
+   `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
+   and set `CALENDAR_TOKEN_KEY`. Keep this key: changing it requires faculty to
+   reconnect their calendars. Never commit OAuth credentials or refresh tokens.
+3. Apply the migration once to an existing Compose database:
+
+   ```bash
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/003_calendar_interviews.sql
+   docker compose up -d --build web
+   ```
+
+4. Log in as faculty, open **Messages** and an applicant thread, and click
+   **Connect Google Calendar**. Students do not need Google accounts connected.
+
+The web container only receives the OAuth client configuration; encrypted
+refresh tokens are stored in PostgreSQL. This local callback uses HTTP only for
+localhost testing. A hosted deployment needs an HTTPS redirect URI registered
+with Google and its own environment configuration. The PostgreSQL migration and
+configuration must be applied separately before deploying this feature to
+Minikube.
+
 ## Browser assistant
 
 The optional browser assistant uses Playwright's local Chromium, Browser Use,

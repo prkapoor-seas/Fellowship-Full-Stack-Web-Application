@@ -2222,3 +2222,14 @@ th.sortable.desc::after {
 .message-compose button { justify-self: start; }
 .message-closed { background: #f5f7fa; }
 @media (max-width: 650px) { .message-bubble { max-width: 100%; } }
+.interview-panel { margin: 1.5rem 0; padding: 1.5rem; border: 1px solid #dbe4ee; border-radius: 14px; background: #fff; }
+.interview-panel h2 { margin-top: 0; }
+.interview-offer { padding: 1rem 0; border-top: 1px solid #e4ebf2; }
+.interview-choice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem 0; }
+.interview-form { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1rem; }
+.interview-form label { display: flex; flex-direction: column; gap: .4rem; }
+.interview-form input, .interview-form select, .interview-preview textarea { width: 100%; padding: .7rem; border: 1px solid #c9d8e5; border-radius: 8px; }
+.interview-form .interview-full { grid-column: 1 / -1; }
+.interview-preview { margin-top: 1.5rem; padding: 1rem; border-radius: 10px; background: #f3f7fb; }
+.interview-preview form { display: flex; flex-direction: column; gap: .75rem; }
+@media (max-width: 700px) { .interview-form { grid-template-columns: 1fr; } .interview-choice { align-items: flex-start; flex-direction: column; } }

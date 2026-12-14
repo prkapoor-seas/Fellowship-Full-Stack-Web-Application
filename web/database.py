@@ -57,6 +57,7 @@ def _conversation(conn, application_id, user_net_id, lock=False):
         SELECT a.application_id, a.status, a.student_net_id,
                l.faculty_net_id, f.name AS fellowship_name, l.lab_name,
                student.first_name || ' ' || student.last_name AS student_name,
+               student.email AS student_email,
                faculty.first_name || ' ' || faculty.last_name AS faculty_name
         FROM applications a
         JOIN fellowships f ON f.fellowship_id = a.fellowship_id

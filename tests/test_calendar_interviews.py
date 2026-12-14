@@ -1,0 +1,187 @@
+from datetime import date, datetime, timedelta, timezone
+import time
+
+from cryptography.fernet import Fernet
+from google import genai
+import json
+
+import calendar_agent
+import calendar_store
+import database
+import fellowship
+from tests.test_application_messages import _create_database, _login, _csrf
+
+
+def test_assistant_spreads_free_slots_and_avoids_busy_time():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    busy = [(datetime(2026, 12, 14, 14, tzinfo=timezone.utc),
+             datetime(2026, 12, 14, 15, tzinfo=timezone.utc))]
+    slots = calendar_agent.slots_for_window('2026-12-14', '2026-12-16', 30,
+                                            'America/New_York', busy, now=now)
+    assert len(slots) == 3
+    assert len({slot['start'][:10] for slot in slots}) == 3
+    assert datetime.fromisoformat(slots[0]['start']) >= busy[0][1]
+
+
+def test_ai_request_produces_validated_search_window(monkeypatch):
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            return type('Result', (), {'text': json.dumps({
+                'start_date': first.isoformat(),
+                'end_date': first.isoformat(),
+                'duration': 30,
+            })})()
+    class FakeClient:
+        models = FakeModels()
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(genai, 'Client', lambda api_key: FakeClient())
+    assert calendar_agent.interpret_request('offer 30-minute interviews tomorrow',
+                                             'America/New_York') == (
+        first.isoformat(), first.isoformat(), 30)
+
+
+def test_calendar_oauth_state_and_token_storage(client, tmp_path, monkeypatch):
+    path = tmp_path / 'oauth.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setattr(calendar_agent, 'exchange_code', lambda code, redirect: 'encrypted-token')
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    auth = client.get('/calendar/connect')
+    assert auth.status_code == 302
+    assert auth.location.startswith(calendar_agent.AUTH_URL)
+    assert 'test-client' in auth.location
+    assert client.get('/calendar/callback?state=forged&code=x').status_code == 400
+    client.get('/calendar/connect')
+    with client.session_transaction() as session:
+        state = session['calendar_oauth_state']
+    assert client.get(f'/calendar/callback?state={state}&code=x').status_code == 302
+    assert calendar_store.get_connection('faculty1') == 'encrypted-token'
+
+
+def test_google_requests_use_freebusy_and_invite_updates(monkeypatch):
+    calls = []
+
+    class Response:
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {'calendars': {'primary': {'busy': []}}} if len(calls) == 1 else {'id': 'abc123'}
+
+    monkeypatch.setattr(calendar_agent.requests, 'request',
+                        lambda method, url, **kwargs: calls.append((method, url, kwargs)) or Response())
+    start = datetime(2026, 12, 14, 14, tzinfo=timezone.utc)
+    end = start + timedelta(minutes=30)
+    assert calendar_agent.busy_periods('access', start, end) == []
+    calendar_agent.create_event('access', 'abc123', 'student@example.com',
+                                'Research', {'start': start.isoformat(), 'end': end.isoformat()})
+    assert calls[0][1].endswith('/freeBusy')
+    assert calls[1][2]['params']['sendUpdates'] == 'all'
+    assert calls[1][2]['json']['attendees'][0]['email'] == 'student@example.com'
+
+
+def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypatch):
+    path = tmp_path / 'interviews.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Please choose a time.')
+    created = []
+    monkeypatch.setattr(calendar_agent, 'create_event', lambda *args: created.append(args) or {'id': args[1]})
+    calendar_store.save_connection('faculty1', 'encrypted-token')
+
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    token = _csrf(client)
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    preview = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': token, 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '30',
+        'zone_name': 'America/New_York',
+    })
+    assert preview.status_code == 200
+    assert b'Review before sending' in preview.data
+    sent = client.post('/messages/100/interviews/send', data={
+        'csrf_token': token, 'body': 'Please choose a time.'})
+    assert sent.status_code == 302
+    offers = calendar_store.offers_for_application(100, 'faculty1')
+    assert len(offers) == 1
+    assert database.get_application_conversation(100, 'student1')['messages'][0]['email_status'] == 'pending'
+
+    _login(client, monkeypatch, 'student1', 'student')
+    student_token = _csrf(client)
+    booked = client.post(f"/messages/100/interviews/{offers[0]['offer_id']}/book", data={
+        'csrf_token': student_token, 'slot_index': '0'}, follow_redirects=True)
+    assert booked.status_code == 200
+    assert b'Interview booked' in booked.data
+    assert len(created) == 1
+    assert created[0][2] == 'alex@yale.edu'
+    assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booked'
+    assert client.post(f"/messages/100/interviews/{offers[0]['offer_id']}/book", data={
+        'csrf_token': student_token, 'slot_index': '0'}).status_code == 404
+
+    with database._message_connection() as conn:
+        conn.execute("UPDATE applications SET status = 'rejected' WHERE application_id = 100")
+    assert b'Choose this time' not in client.get('/messages/100').data
+
+
+def test_other_student_cannot_book_and_forged_offer_is_rejected(client, tmp_path, monkeypatch):
+    path = tmp_path / 'interviews.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    slot = {'start': (datetime.now(timezone.utc) + timedelta(days=2)).isoformat(),
+            'end': (datetime.now(timezone.utc) + timedelta(days=2, minutes=30)).isoformat()}
+    offer_id = calendar_store.create_offer(100, 'faculty1', [slot],
+                                            'America/New_York', 'Interview?')
+    assert offer_id
+    _login(client, monkeypatch, 'other', 'student')
+    with client.session_transaction() as session:
+        session['_message_csrf_token'] = 'test-token'
+    response = client.post(f'/messages/100/interviews/{offer_id}/book', data={
+        'csrf_token': 'test-token', 'slot_index': '0'})
+    assert response.status_code == 404
+    assert calendar_store.offers_for_application(100, 'other') is None
+
+
+def test_booking_recovery_reuses_existing_google_event(client, tmp_path, monkeypatch):
+    path = tmp_path / 'recovery.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    start = datetime.now(timezone.utc) + timedelta(days=2)
+    slot = {'start': start.isoformat(),
+            'end': (start + timedelta(minutes=30)).isoformat()}
+    offer_id = calendar_store.create_offer(100, 'faculty1', [slot],
+                                            'America/New_York', 'Interview?')
+    calendar_store.save_connection('faculty1', 'encrypted-token')
+    assert calendar_store.claim_slot(100, offer_id, 'student1', 0)['recovering'] is False
+    with database._message_connection() as conn:
+        conn.execute('UPDATE interview_offers SET booking_started_at = ? WHERE offer_id = ?',
+                     (int(time.time()) - 61, offer_id))
+    event = {'id': offer_id, 'start': {'dateTime': slot['start']},
+             'end': {'dateTime': slot['end']},
+             'attendees': [{'email': 'alex@yale.edu'}]}
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access')
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    monkeypatch.setattr(calendar_agent, 'create_event', lambda *_: (_ for _ in ()).throw(
+        AssertionError('Existing event must not be recreated')))
+    _login(client, monkeypatch, 'student1', 'student')
+    token = _csrf(client)
+    response = client.post(f'/messages/100/interviews/{offer_id}/book',
+                           data={'csrf_token': token, 'slot_index': '0'},
+                           follow_redirects=True)
+    assert response.status_code == 200
+    assert b'Interview booking confirmed' in response.data
+    assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booked'

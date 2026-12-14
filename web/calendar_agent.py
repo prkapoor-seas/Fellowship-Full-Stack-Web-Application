@@ -1,0 +1,248 @@
+"""Bounded interview assistant: Google availability, slot selection, and draft text."""
+
+from datetime import date, datetime, time, timedelta, timezone
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
+import json
+import os
+
+import requests
+from cryptography.fernet import Fernet
+
+
+AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
+TOKEN_URL = 'https://oauth2.googleapis.com/token'
+API_URL = 'https://www.googleapis.com/calendar/v3'
+SCOPES = ('https://www.googleapis.com/auth/calendar.events',
+          'https://www.googleapis.com/auth/calendar.events.freebusy')
+
+
+class CalendarError(Exception):
+    """An actionable, safe-to-display calendar integration error."""
+
+
+def configured():
+    return all(os.environ.get(name) for name in (
+        'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'CALENDAR_TOKEN_KEY',
+        'GOOGLE_OAUTH_REDIRECT_URI'))
+
+
+def cipher():
+    key = os.environ.get('CALENDAR_TOKEN_KEY')
+    if not key:
+        raise CalendarError('Calendar token encryption is not configured.')
+    try:
+        return Fernet(key.encode())
+    except ValueError as exc:
+        raise CalendarError('Calendar token encryption key is invalid.') from exc
+
+
+def exchange_code(code, redirect_uri):
+    try:
+        response = requests.post(TOKEN_URL, data={
+            'code': code,
+            'client_id': os.environ['GOOGLE_CLIENT_ID'],
+            'client_secret': os.environ['GOOGLE_CLIENT_SECRET'],
+            'redirect_uri': redirect_uri,
+            'grant_type': 'authorization_code',
+        }, timeout=15)
+        response.raise_for_status()
+        token = response.json().get('refresh_token')
+    except (requests.RequestException, ValueError, KeyError) as exc:
+        raise CalendarError('Google Calendar connection failed. Please try again.') from exc
+    if not token:
+        raise CalendarError('Google did not provide offline access. Reconnect and grant calendar access.')
+    return cipher().encrypt(token.encode()).decode()
+
+
+def access_token(encrypted_refresh_token):
+    try:
+        refresh_token = cipher().decrypt(encrypted_refresh_token.encode()).decode()
+        response = requests.post(TOKEN_URL, data={
+            'refresh_token': refresh_token,
+            'client_id': os.environ['GOOGLE_CLIENT_ID'],
+            'client_secret': os.environ['GOOGLE_CLIENT_SECRET'],
+            'grant_type': 'refresh_token',
+        }, timeout=15)
+        response.raise_for_status()
+        return response.json()['access_token']
+    except Exception as exc:
+        raise CalendarError('Calendar access expired. Ask the faculty member to reconnect Google Calendar.') from exc
+
+
+def _request(method, path, token, **kwargs):
+    try:
+        response = requests.request(method, API_URL + path,
+                                    headers={'Authorization': f'Bearer {token}'},
+                                    timeout=15, **kwargs)
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise CalendarError('Google Calendar could not complete this request. Please try again.') from exc
+
+
+def busy_periods(token, start, end):
+    data = _request('POST', '/freeBusy', token, json={
+        'timeMin': start.isoformat(), 'timeMax': end.isoformat(),
+        'items': [{'id': 'primary'}],
+    })
+    calendar = data.get('calendars', {}).get('primary')
+    if calendar is None:
+        raise CalendarError('Google Calendar did not return primary calendar availability.')
+    if calendar.get('errors'):
+        raise CalendarError('Google Calendar could not read availability for the primary calendar.')
+    return [(datetime.fromisoformat(item['start'].replace('Z', '+00:00')),
+             datetime.fromisoformat(item['end'].replace('Z', '+00:00')))
+            for item in calendar.get('busy', [])]
+
+
+def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None):
+    try:
+        first, last = date.fromisoformat(start_date), date.fromisoformat(end_date)
+        zone = ZoneInfo(zone_name)
+        duration = int(duration)
+    except (ValueError, ZoneInfoNotFoundError) as exc:
+        raise CalendarError('Choose valid dates, duration, and time zone.') from exc
+    now = now or datetime.now(timezone.utc)
+    if duration not in (15, 30, 45, 60) or last < first or (last-first).days > 13:
+        raise CalendarError('Choose a 15–60 minute interview within a 14-day window.')
+    if first < now.astimezone(zone).date() or (first-now.astimezone(zone).date()).days > 60:
+        raise CalendarError('Choose dates from today through the next 60 days.')
+    by_day = []
+    day = first
+    while day <= last:
+        choices = []
+        if day.weekday() < 5:
+            local = datetime.combine(day, time(9), zone)
+            close = datetime.combine(day, time(17), zone)
+            while local + timedelta(minutes=duration) <= close:
+                start = local.astimezone(timezone.utc)
+                end = (local + timedelta(minutes=duration)).astimezone(timezone.utc)
+                if start > now + timedelta(minutes=5) and not any(
+                    start < busy_end and end > busy_start for busy_start, busy_end in busy
+                ):
+                    choices.append({'start': start.isoformat(), 'end': end.isoformat()})
+                local += timedelta(minutes=30)
+        if choices:
+            by_day.append(choices)
+        day += timedelta(days=1)
+    # Spread choices over separate days before offering multiple times on one day.
+    selected = []
+    for index in range(3):
+        for choices in by_day:
+            if len(choices) > index:
+                selected.append(choices[index])
+                if len(selected) == 3:
+                    return selected
+    return selected
+
+
+def format_slot(slot, zone_name):
+    local = datetime.fromisoformat(slot['start']).astimezone(ZoneInfo(zone_name))
+    return local.strftime('%a, %b %-d at %-I:%M %p %Z')
+
+
+def interpret_request(instruction, zone_name):
+    """Translate a faculty scheduling request into a validated search window."""
+    if not os.environ.get('GEMINI_API_KEY'):
+        raise CalendarError('AI scheduling is unavailable. Choose the dates manually.')
+    try:
+        today = datetime.now(ZoneInfo(zone_name)).date()
+        from google import genai
+        from google.genai import types
+        response = genai.Client(api_key=os.environ['GEMINI_API_KEY']).models.generate_content(
+            model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+            config=types.GenerateContentConfig(
+                response_mime_type='application/json', temperature=0.1,
+                max_output_tokens=200),
+            contents=(
+                'Extract an interview search window from this faculty request. '
+                'Return only a JSON object with start_date, end_date (YYYY-MM-DD), '
+                'and duration (15, 30, 45, or 60 minutes). '
+                'If the request says next week, use Monday through Friday of the next calendar week. '
+                f'Today is {today.isoformat()} in {zone_name}. '
+                f'Faculty request: {instruction[:500]}'
+            ),
+        )
+        plan = json.loads(response.text)
+        start_date, end_date, duration = (plan['start_date'], plan['end_date'], int(plan['duration']))
+        slots_for_window(start_date, end_date, duration, zone_name, [])
+        return start_date, end_date, duration
+    except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError, CalendarError) as exc:
+        raise CalendarError('Could not interpret that timing request. Choose the dates manually.') from exc
+    except Exception as exc:
+        raise CalendarError('AI scheduling is unavailable. Choose the dates manually.') from exc
+
+
+def draft_offer(fellowship_name, slots, zone_name, instruction='', use_ai=True):
+    labels = [format_slot(slot, zone_name) for slot in slots]
+    intro = 'I would like to invite you to interview for ' + fellowship_name + '.'
+    if use_ai and os.environ.get('GEMINI_API_KEY'):
+        try:
+            from google import genai
+            response = genai.Client(api_key=os.environ['GEMINI_API_KEY']).models.generate_content(
+                model=os.environ.get('GEMINI_MODEL', 'gemini-3.5-flash-lite'),
+                contents=('Write one brief, professional sentence inviting a student to interview. '
+                          'Do not include dates, times, links, promises, or facts not supplied. '
+                          f'Fellowship: {fellowship_name[:150]}. '
+                          f'Faculty preference: {instruction[:500]}'),
+            )
+            if response.text and len(response.text.strip()) <= 350:
+                intro = response.text.strip()
+        except Exception:
+            pass  # The offer still works if the optional LLM is unavailable.
+    return intro + '\n\nAvailable times:\n' + '\n'.join(f'• {label}' for label in labels) + '\n\nPlease choose a time in this conversation.'
+
+
+def create_event(token, event_id, student_email, fellowship_name, slot):
+    payload = {
+        'id': event_id,
+        'summary': f'Fellowship interview: {fellowship_name[:120]}',
+        'start': {'dateTime': slot['start']},
+        'end': {'dateTime': slot['end']},
+        'attendees': [{'email': student_email}],
+        'transparency': 'opaque',
+        'visibility': 'private',
+    }
+    try:
+        return _request('POST', '/calendars/primary/events', token,
+                        params={'sendUpdates': 'all'}, json=payload)
+    except CalendarError as error:
+        # Google may have created the event before a timeout or retry. Reuse only
+        # the event with our stable ID and the exact intended slot and attendee.
+        try:
+            existing = get_event(token, event_id)
+        except CalendarError:
+            raise error
+        if event_matches(existing, student_email, slot):
+            return existing
+        raise error
+
+
+def get_event(token, event_id):
+    try:
+        response = requests.get(
+            API_URL + f'/calendars/primary/events/{event_id}',
+            headers={'Authorization': f'Bearer {token}'}, timeout=15)
+        if response.status_code == 404:
+            return None
+        response.raise_for_status()
+        return response.json()
+    except (requests.RequestException, ValueError) as exc:
+        raise CalendarError('Could not verify the calendar event. Try again shortly.') from exc
+
+
+def event_matches(event, student_email, slot):
+    if not event or event.get('status') == 'cancelled':
+        return False
+    try:
+        same_time = (
+            datetime.fromisoformat(event['start']['dateTime'].replace('Z', '+00:00'))
+            == datetime.fromisoformat(slot['start'])
+            and datetime.fromisoformat(event['end']['dateTime'].replace('Z', '+00:00'))
+            == datetime.fromisoformat(slot['end'])
+        )
+    except (KeyError, ValueError):
+        return False
+    return same_time and any(
+        attendee.get('email', '').lower() == student_email.lower()
+        for attendee in event.get('attendees', []))
