@@ -879,12 +879,14 @@ def preview_interview_offer(application_id):
     start_date = request.form.get('start_date', '')
     end_date = request.form.get('end_date', '')
     duration = request.form.get('duration', '30')
+    slot_count = request.form.get('slot_count', '3')
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
     calendar_form = {'start_date': start_date, 'end_date': end_date,
-                     'duration': duration, 'zone_name': zone_name,
+                     'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
     try:
+        slot_count = calendar_agent.validate_slot_count(slot_count)
         use_ai = False
         plan_cache_key = None
         if bool(start_date) != bool(end_date):
@@ -901,6 +903,7 @@ def preview_interview_offer(application_id):
                 'instruction': instruction,
                 'zone_name': zone_name,
                 'default_duration': duration,
+                'default_slot_count': slot_count,
                 'local_today': local_today,
             })
             cached_plan = get_cached_ai_result(plan_cache_key)
@@ -908,6 +911,7 @@ def preview_interview_offer(application_id):
                 start_date = cached_plan['start_date']
                 end_date = cached_plan['end_date']
                 duration = cached_plan['duration']
+                slot_count = cached_plan['slot_count']
             else:
                 use_ai, retry_after = consume_ai_rate_limit(
                     current_user.net_id, 'calendar_offer_draft',
@@ -917,12 +921,14 @@ def preview_interview_offer(application_id):
                     raise calendar_agent.CalendarError(
                         f'AI scheduling limit reached. Try again in about {minutes} minutes, '
                         'or choose exact dates below.')
-                start_date, end_date, duration = calendar_agent.interpret_request(
-                    instruction, zone_name, duration)
+                start_date, end_date, duration, slot_count = calendar_agent.interpret_request(
+                    instruction, zone_name, duration, slot_count)
                 cache_ai_result(plan_cache_key, 'calendar_plan', current_user.net_id, {
                     'start_date': start_date, 'end_date': end_date, 'duration': duration,
+                    'slot_count': slot_count,
                 })
             calendar_form['duration'] = duration
+            calendar_form['slot_count'] = slot_count
         elif not start_date and not end_date:
             try:
                 first = datetime.now(ZoneInfo(zone_name)).date() + timedelta(days=1)
@@ -931,13 +937,15 @@ def preview_interview_offer(application_id):
             start_date = first.isoformat()
             end_date = (first + timedelta(days=6)).isoformat()
         # Validate the window before making an external request.
-        calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [])
+        calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [],
+                                        slot_count=slot_count)
         zone = ZoneInfo(zone_name)
         begin = datetime.combine(date.fromisoformat(start_date), time.min, zone).astimezone(timezone.utc)
         end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
         token = calendar_agent.access_token(encrypted)
         busy = calendar_agent.busy_periods(token, begin, end)
-        slots = calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, busy)
+        slots = calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, busy,
+                                                slot_count=slot_count)
         if not slots:
             raise calendar_agent.CalendarError('No available interview times in that window.')
         draft_cache_key = None
@@ -949,6 +957,7 @@ def preview_interview_offer(application_id):
                 'instruction': instruction,
                 'zone_name': zone_name,
                 'duration': duration,
+                'slot_count': slot_count,
                 'slots': slots,
             })
         cached_draft = get_cached_ai_result(draft_cache_key) if draft_cache_key else None
@@ -968,7 +977,8 @@ def preview_interview_offer(application_id):
                                     'slots': slots, 'zone_name': zone_name,
                                     'created_at': datetime.now(timezone.utc).timestamp(),
                                     'start_date': start_date, 'end_date': end_date,
-                                    'duration': duration, 'draft': draft}
+                                    'duration': duration, 'slot_count': slot_count,
+                                    'draft': draft}
     return _render_application_messages(conversation, preview=session['interview_preview'],
                                         calendar_form=calendar_form)
 

@@ -112,7 +112,7 @@ Workflow changes take effect after they are merged into the default branch.
 Faculty can connect their own Google Calendar from an application message thread.
 The assistant checks FreeBusy across personal and shared calendars on that Google account
 (excluding Google's built-in holiday subscriptions, which do not expose FreeBusy),
-spreads up to three interview times across the
+spreads the requested number of interview times (up to ten) across the
 selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
 offer. Faculty must approve the offer. The student chooses a slot in the same
 thread; the app rechecks availability and creates a private, busy Google event
@@ -121,7 +121,8 @@ If Google creates an event but the app does not receive a confirmation, the
 student can resume the booking after one minute; the app checks for the event
 before trying to create it again.
 With `GEMINI_API_KEY`, the LLM can also interpret a request such as "offer
-30-minute interviews next week" into a date window and drafts the invitation.
+five 30-minute interviews next week" into a rolling date window from today
+through seven days from today, and drafts the invitation.
 The request is validated before Calendar is queried; availability,
 authorization, and booking are deterministic backend operations. New AI
 scheduling requests are limited to fifteen per faculty member per hour.

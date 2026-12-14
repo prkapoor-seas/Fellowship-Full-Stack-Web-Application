@@ -4,6 +4,7 @@ from datetime import date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import json
 import os
+import re
 
 import requests
 from cryptography.fernet import Fernet, InvalidToken
@@ -12,7 +13,8 @@ from cryptography.fernet import Fernet, InvalidToken
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 API_URL = 'https://www.googleapis.com/calendar/v3'
-PROMPT_VERSION = 'calendar-scheduling-v1'
+PROMPT_VERSION = 'calendar-scheduling-v2'
+MAX_SLOTS = 10
 SCOPES = ('https://www.googleapis.com/auth/calendar.events',
           'https://www.googleapis.com/auth/calendar.events.freebusy',
           'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
@@ -166,7 +168,18 @@ def busy_periods(token, start, end):
     return busy
 
 
-def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None):
+def validate_slot_count(slot_count):
+    try:
+        count = int(slot_count)
+    except (TypeError, ValueError) as exc:
+        raise CalendarError(f'Choose between 1 and {MAX_SLOTS} interview times.') from exc
+    if not 1 <= count <= MAX_SLOTS:
+        raise CalendarError(f'Choose between 1 and {MAX_SLOTS} interview times.')
+    return count
+
+
+def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None, slot_count=3):
+    slot_count = validate_slot_count(slot_count)
     try:
         first, last = date.fromisoformat(start_date), date.fromisoformat(end_date)
         zone = ZoneInfo(zone_name)
@@ -202,11 +215,11 @@ def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None):
         day += timedelta(days=1)
     # Spread choices over separate days before offering multiple times on one day.
     selected = []
-    for index in range(3):
+    for index in range(slot_count):
         for choices in by_day:
             if len(choices) > index:
                 selected.append(choices[index])
-                if len(selected) == 3:
+                if len(selected) == slot_count:
                     return selected
     return selected
 
@@ -216,7 +229,7 @@ def format_slot(slot, zone_name):
     return local.strftime('%a, %b %-d at %-I:%M %p %Z')
 
 
-def interpret_request(instruction, zone_name, default_duration=30):
+def interpret_request(instruction, zone_name, default_duration=30, default_slot_count=3):
     """Translate a faculty scheduling request into a validated search window."""
     if not os.environ.get('GEMINI_API_KEY'):
         raise CalendarError('AI scheduling is unavailable. Choose the dates manually.')
@@ -237,17 +250,31 @@ def interpret_request(instruction, zone_name, default_duration=30):
                 contents=(
                     'Extract an interview search window from this faculty request. '
                     'Return only a JSON object with start_date, end_date (YYYY-MM-DD), '
-                    'and duration (15, 30, 45, or 60 minutes). '
+                    'duration (15, 30, 45, or 60 minutes), and slot_count. '
                     f'Use {default_duration} minutes if the request does not specify a length. '
-                    'If the request says next week, use Monday through Friday of the next calendar week. '
+                    f'Use {default_slot_count} interview times if no count is specified. '
+                    f'Extract the requested number of times or slots, from 1 to {MAX_SLOTS}. '
+                    '"Next week" or "in the next week" means a rolling window from today '
+                    'through seven days from today, not the next calendar week. '
                     f'Today is {today.isoformat()} in {zone_name}. '
                     f'Faculty request: {instruction[:500]}'
                 ),
             )
         plan = json.loads(response.text)
         start_date, end_date, duration = (plan['start_date'], plan['end_date'], int(plan['duration']))
-        slots_for_window(start_date, end_date, duration, zone_name, [])
-        return start_date, end_date, duration
+        slot_count = validate_slot_count(plan['slot_count'])
+        # Keep a simple "next week" request anchored to today even if the model
+        # falls back to the next Monday–Friday calendar week.
+        if (re.search(r'\bnext week\b', instruction, re.IGNORECASE)
+                and not re.search(r'\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b',
+                                  instruction, re.IGNORECASE)):
+            start_date, end_date = today.isoformat(), (today + timedelta(days=7)).isoformat()
+        explicit_count = re.search(r'\b(\d+)\s+(?:interview\s+)?(?:slots?|times?|options?)\b',
+                                   instruction, re.IGNORECASE)
+        if explicit_count:
+            slot_count = validate_slot_count(explicit_count.group(1))
+        slots_for_window(start_date, end_date, duration, zone_name, [], slot_count=slot_count)
+        return start_date, end_date, duration, slot_count
     except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError, CalendarError) as exc:
         raise CalendarError('Could not interpret that timing request. Choose the dates manually.') from exc
     except Exception as exc:

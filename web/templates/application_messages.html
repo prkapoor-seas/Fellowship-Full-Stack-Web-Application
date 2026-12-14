@@ -115,7 +115,7 @@
           {% endif %}
           <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Connect Google Calendar</a>
         {% else %}
-          <p class="assistant-intro">Describe when you would like to interview. I’ll interpret the request, check all calendars in your connected Google account, and prepare times and a message for your review.</p>
+          <p class="assistant-intro">Describe when you would like to interview. I’ll interpret the request, check availability in your connected Google Calendar, and prepare times and a message for your review.</p>
           <ol class="assistant-steps" aria-label="Scheduling steps">
             <li><span>1</span> Describe</li>
             <li><span>2</span> Review times</li>
@@ -133,8 +133,8 @@
             {% if calendar_ai_available %}
             <div class="assistant-prompt">
               <label for="interview-instruction">What interview times should I find?</label>
-              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find three 45-minute interview times next Tuesday through Friday">{{ calendar_form.get('instruction', '') }}</textarea>
-              <p>Try “30-minute interviews next week.” Leave this blank to search the next seven days.</p>
+              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week for a 30-minute interview">{{ calendar_form.get('instruction', '') }}</textarea>
+              <p>“Next week” searches from today through seven days from today. Leave this blank to search the next seven days.</p>
             </div>
             {% else %}
             <p class="assistant-no-ai">AI scheduling requests need a Gemini API key. You can still search your Google Calendar by date.</p>
@@ -143,6 +143,11 @@
               <label>Interview length
                 <select name="duration">
                   {% for minutes in (15, 30, 45, 60) %}<option value="{{ minutes }}" {% if calendar_form.get('duration', '30')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}
+                </select>
+              </label>
+              <label>Number of times
+                <select name="slot_count">
+                  {% for count in range(1, 11) %}<option value="{{ count }}" {% if calendar_form.get('slot_count', '3')|string == count|string %}selected{% endif %}>{{ count }}</option>{% endfor %}
                 </select>
               </label>
               <label>Time zone
@@ -170,6 +175,7 @@
           <div class="interview-preview" id="interview-preview" role="status">
             <span class="assistant-eyebrow">Availability checked</span>
             <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
+            {% if calendar_preview.slots|length < calendar_preview.slot_count %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. Choose more dates to find additional times.</p>{% endif %}
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
             <p>These times are visible to you now. Click Find available times again after changing your calendar. The student can choose a time after you send the offer; no calendar event is created until then.</p>
             <h4>Proposed times</h4>

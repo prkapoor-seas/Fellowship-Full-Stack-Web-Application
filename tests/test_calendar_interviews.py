@@ -37,6 +37,7 @@ def test_ai_request_produces_validated_search_window(monkeypatch):
                 'start_date': first.isoformat(),
                 'end_date': first.isoformat(),
                 'duration': 45,
+                'slot_count': 3,
             })})()
     class FakeClient:
         models = FakeModels()
@@ -50,8 +51,44 @@ def test_ai_request_produces_validated_search_window(monkeypatch):
     monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
     assert calendar_agent.interpret_request('offer interviews tomorrow',
                                              'America/New_York', 45) == (
-        first.isoformat(), first.isoformat(), 45)
+        first.isoformat(), first.isoformat(), 45, 3)
     assert 'Use 45 minutes if the request does not specify a length' in prompts[0]
+
+
+def test_next_week_is_rolling_and_explicit_five_slots_are_honored(monkeypatch):
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            assert 'from today through seven days from today' in kwargs['contents']
+            return type('Result', (), {'text': json.dumps({
+                'start_date': '2026-12-21', 'end_date': '2026-12-25',
+                'duration': 30, 'slot_count': 3,
+            })})()
+
+    class FakeClient:
+        models = FakeModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
+    today = datetime.now(calendar_agent.ZoneInfo('America/New_York')).date()
+    start, end, duration, count = calendar_agent.interpret_request(
+        'Fine me 5 interview slots in the next week for a 30 minute interview',
+        'America/New_York')
+    assert (start, end, duration, count) == (
+        today.isoformat(), (today + timedelta(days=7)).isoformat(), 30, 5)
+
+
+def test_slot_count_controls_available_times():
+    now = datetime(2026, 12, 13, tzinfo=timezone.utc)
+    slots = calendar_agent.slots_for_window('2026-12-14', '2026-12-20', 30,
+                                            'America/New_York', [], now=now, slot_count=5)
+    assert len(slots) == 5
+    assert len({slot['start'][:10] for slot in slots}) == 5
 
 
 def test_interview_draft_states_length_and_ai_prompt_receives_it(monkeypatch):
@@ -102,7 +139,7 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
         first += timedelta(days=1)
     monkeypatch.setattr(calendar_agent, 'interpret_request',
                         lambda *args: ai_calls.append('plan') or
-                        (first.isoformat(), first.isoformat(), 30))
+                        (first.isoformat(), first.isoformat(), 30, 5))
     monkeypatch.setattr(calendar_agent, 'draft_offer',
                         lambda *args, **kwargs: ai_calls.append('draft') or 'AI invitation')
     _login(client, monkeypatch, 'faculty1', 'faculty')
@@ -113,6 +150,7 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     repeated_response = client.post('/messages/100/interviews/preview', data=form)
     assert b'AI invitation' in first_response.data
     assert b'AI invitation' in repeated_response.data
+    assert b'Review 5 proposed times' in first_response.data
     assert ai_calls == ['plan', 'draft']
     assert len(availability_checks) == 2  # Calendar availability is never cached.
     with closing(database.connect(str(path))) as conn:
