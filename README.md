@@ -130,6 +130,8 @@ before trying to create it again.
 With `GEMINI_API_KEY`, the LLM can also interpret a request such as "offer
 five 30-minute interviews next week" into a rolling date window from today
 through seven days from today, and drafts the invitation.
+An explicit start such as “starting December 15” narrows that window, so no
+times are suggested before the stated day.
 The request is validated before Calendar is queried; availability,
 authorization, and booking are deterministic backend operations. New AI
 scheduling requests are limited to fifteen per faculty member per hour.

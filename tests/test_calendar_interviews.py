@@ -83,6 +83,46 @@ def test_next_week_is_rolling_and_explicit_five_slots_are_honored(monkeypatch):
         today.isoformat(), (today + timedelta(days=7)).isoformat(), 30, 5)
 
 
+def test_stated_start_date_narrows_next_week_window(monkeypatch):
+    assert calendar_agent.requested_start_date(
+        'Find me 5 interview slots starting December 15 in the next week',
+        date(2026, 12, 14)) == date(2026, 12, 15)
+    today = datetime.now(calendar_agent.ZoneInfo('America/New_York')).date()
+    stated_start = today + timedelta(days=1)
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            assert 'explicit start narrows the rolling window' in kwargs['contents']
+            return type('Result', (), {'text': json.dumps({
+                'start_date': today.isoformat(),
+                'end_date': (today + timedelta(days=7)).isoformat(),
+                'duration': 30, 'slot_count': 5,
+            })})()
+
+    class FakeClient:
+        models = FakeModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
+    instruction = (f'Find me 5 interview slots starting {stated_start:%B} '
+                   f'{stated_start.day} in the next week')
+    start, end, duration, count = calendar_agent.interpret_request(
+        instruction, 'America/New_York')
+    assert (start, end, duration, count) == (
+        stated_start.isoformat(), (today + timedelta(days=7)).isoformat(), 30, 5)
+    slots = calendar_agent.slots_for_window(start, end, duration,
+                                            'America/New_York', [], slot_count=count)
+    assert len(slots) == 5
+    assert all(datetime.fromisoformat(slot['start']).astimezone(
+        calendar_agent.ZoneInfo('America/New_York')).date() >= stated_start for slot in slots)
+
+
 def test_slot_count_controls_available_times():
     now = datetime(2026, 12, 13, tzinfo=timezone.utc)
     slots = calendar_agent.slots_for_window('2026-12-14', '2026-12-20', 30,

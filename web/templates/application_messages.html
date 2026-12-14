@@ -155,7 +155,7 @@
             <div class="assistant-prompt">
               <label for="interview-instruction">What interview times should I find?</label>
               <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week for a 30-minute interview">{{ calendar_form.get('instruction', '') }}</textarea>
-              <p>“Next week” searches from today through seven days from today. Leave this blank to search the next seven days.</p>
+              <p>“Next week” searches from today through seven days from today. Add “starting December 15” to skip earlier days. Leave this blank to search the next seven days.</p>
             </div>
             {% else %}
             <p class="assistant-no-ai">AI scheduling requests need a Gemini API key. You can still search your Google Calendar by date.</p>

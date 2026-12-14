@@ -1,6 +1,7 @@
 """Bounded interview assistant: Google availability, slot selection, and draft text."""
 
 from datetime import date, datetime, time, timedelta, timezone
+import calendar
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 import json
 import os
@@ -13,7 +14,7 @@ from cryptography.fernet import Fernet, InvalidToken
 AUTH_URL = 'https://accounts.google.com/o/oauth2/v2/auth'
 TOKEN_URL = 'https://oauth2.googleapis.com/token'
 API_URL = 'https://www.googleapis.com/calendar/v3'
-PROMPT_VERSION = 'calendar-scheduling-v2'
+PROMPT_VERSION = 'calendar-scheduling-v3'
 MAX_SLOTS = 10
 SCHEDULING_ZONES = ('America/New_York', 'America/Chicago',
                     'America/Denver', 'America/Los_Angeles')
@@ -231,6 +232,29 @@ def format_slot(slot, zone_name):
     return local.strftime('%a, %b %-d at %-I:%M %p %Z')
 
 
+def requested_start_date(instruction, today):
+    """Read a stated start date so a broad rolling window cannot override it."""
+    prefix = r'\b(?:starting|start|beginning|from)(?:\s+on)?\s+'
+    iso = re.search(prefix + r'(\d{4}-\d{2}-\d{2})\b', instruction, re.IGNORECASE)
+    if iso:
+        return date.fromisoformat(iso.group(1))
+    if re.search(prefix + r'tomorrow\b', instruction, re.IGNORECASE):
+        return today + timedelta(days=1)
+    months = {name.lower(): number for number in range(1, 13)
+              for name in (calendar.month_name[number], calendar.month_abbr[number])}
+    month_words = '|'.join(sorted(months, key=len, reverse=True))
+    match = re.search(prefix + rf'({month_words})\.?\s+(\d{{1,2}})(?:st|nd|rd|th)?'
+                      r'(?:,?\s+(\d{4}))?\b', instruction, re.IGNORECASE)
+    if not match:
+        return None
+    month = months[match.group(1).lower()]
+    year = int(match.group(3)) if match.group(3) else today.year
+    candidate = date(year, month, int(match.group(2)))
+    if not match.group(3) and candidate < today:
+        candidate = date(year + 1, month, int(match.group(2)))
+    return candidate
+
+
 def interpret_request(instruction, zone_name, default_duration=30, default_slot_count=3):
     """Translate a faculty scheduling request into a validated search window."""
     if not os.environ.get('GEMINI_API_KEY'):
@@ -258,6 +282,10 @@ def interpret_request(instruction, zone_name, default_duration=30, default_slot_
                     f'Extract the requested number of times or slots, from 1 to {MAX_SLOTS}. '
                     '"Next week" or "in the next week" means a rolling window from today '
                     'through seven days from today, not the next calendar week. '
+                    'If the request specifies a start date (for example "starting December 15"), '
+                    'use that date as start_date, never an earlier date. In a next-week request, '
+                    'the explicit start narrows the rolling window; end_date remains seven days '
+                    'from today. Do not offer dates before the requested start. '
                     f'Today is {today.isoformat()} in {zone_name}. '
                     f'Faculty request: {instruction[:500]}'
                 ),
@@ -265,19 +293,26 @@ def interpret_request(instruction, zone_name, default_duration=30, default_slot_
         plan = json.loads(response.text)
         start_date, end_date, duration = (plan['start_date'], plan['end_date'], int(plan['duration']))
         slot_count = validate_slot_count(plan['slot_count'])
-        # Keep a simple "next week" request anchored to today even if the model
-        # falls back to the next Monday–Friday calendar week.
+        explicit_start = requested_start_date(instruction, today)
+        # Keep rolling-week requests deterministic while honoring a stated start.
         if (re.search(r'\bnext week\b', instruction, re.IGNORECASE)
                 and not re.search(r'\b(?:mon|tues|wednes|thurs|fri|satur|sun)day\b',
                                   instruction, re.IGNORECASE)):
-            start_date, end_date = today.isoformat(), (today + timedelta(days=7)).isoformat()
+            start_date = (explicit_start or today).isoformat()
+            end_date = (today + timedelta(days=7)).isoformat()
+            if date.fromisoformat(start_date) > date.fromisoformat(end_date):
+                raise CalendarError('The requested start is outside the next seven days.')
+        elif explicit_start:
+            start_date = explicit_start.isoformat()
         explicit_count = re.search(r'\b(\d+)\s+(?:interview\s+)?(?:slots?|times?|options?)\b',
                                    instruction, re.IGNORECASE)
         if explicit_count:
             slot_count = validate_slot_count(explicit_count.group(1))
         slots_for_window(start_date, end_date, duration, zone_name, [], slot_count=slot_count)
         return start_date, end_date, duration, slot_count
-    except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError, CalendarError) as exc:
+    except CalendarError:
+        raise
+    except (KeyError, ValueError, TypeError, ZoneInfoNotFoundError) as exc:
         raise CalendarError('Could not interpret that timing request. Choose the dates manually.') from exc
     except Exception as exc:
         raise CalendarError('AI scheduling is unavailable. Choose the dates manually.') from exc
