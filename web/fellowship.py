@@ -753,12 +753,18 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
             preview = stored
     offers = calendar_store.offers_for_application(
         conversation['application_id'], current_user.net_id)
+    availability_error = False
+    if (current_user.role == 'student' and conversation['status'] != 'rejected'
+            and offers):
+        availability_error = _refresh_offer_availability(
+            offers, conversation['faculty_net_id'])
     encrypted = (calendar_store.get_connection(current_user.net_id)
                  if current_user.role == 'faculty' else None)
     connected = bool(encrypted and calendar_agent.connection_readable(encrypted))
     return render_template('application_messages.html', conversation=conversation,
                            csrf_token=_message_csrf_token(), interview_offers=offers,
                            calendar_connected=connected,
+                           calendar_availability_error=availability_error,
                            calendar_reconnect_required=bool(encrypted and not connected),
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
@@ -767,6 +773,36 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            calendar_now=datetime.now(timezone.utc).isoformat(),
                            calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
                            format_calendar_slot=calendar_agent.format_slot)
+
+
+def _refresh_offer_availability(offers, faculty_net_id):
+    """Hide student choices that are now Busy; booking still rechecks them."""
+    open_offers = [offer for offer in offers if offer['status'] == 'offered']
+    if not open_offers:
+        return False
+    slots = [slot for offer in open_offers for slot in offer['slots']]
+    for offer in open_offers:
+        offer['available_slots'] = [False] * len(offer['slots'])
+    encrypted = calendar_store.get_connection(faculty_net_id)
+    if not encrypted or not slots:
+        return True
+    try:
+        token = calendar_agent.access_token(encrypted)
+        busy = calendar_agent.busy_periods(
+            token, min(datetime.fromisoformat(slot['start']) for slot in slots),
+            max(datetime.fromisoformat(slot['end']) for slot in slots))
+        now = datetime.now(timezone.utc)
+        for offer in open_offers:
+            offer['available_slots'] = [
+                datetime.fromisoformat(slot['start']) > now
+                and not any(datetime.fromisoformat(slot['start']) < busy_end
+                            and datetime.fromisoformat(slot['end']) > busy_start
+                            for busy_start, busy_end in busy)
+                for slot in offer['slots']
+            ]
+    except (calendar_agent.CalendarError, ValueError):
+        return True
+    return False
 
 
 @app.route('/calendar/connect')

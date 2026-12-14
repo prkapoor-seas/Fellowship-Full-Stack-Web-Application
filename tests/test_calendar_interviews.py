@@ -140,22 +140,83 @@ def test_google_requests_use_freebusy_and_invite_updates(monkeypatch):
     calls = []
 
     class Response:
+        def __init__(self, data):
+            self.data = data
+
         def raise_for_status(self):
             pass
 
         def json(self):
-            return {'calendars': {'primary': {'busy': []}}} if len(calls) == 1 else {'id': 'abc123'}
+            return self.data
 
-    monkeypatch.setattr(calendar_agent.requests, 'request',
-                        lambda method, url, **kwargs: calls.append((method, url, kwargs)) or Response())
+    def fake_request(method, url, **kwargs):
+        calls.append((method, url, kwargs))
+        if url.endswith('/users/me/calendarList'):
+            return Response({'items': [{'id': 'primary', 'primary': True}]})
+        if url.endswith('/freeBusy'):
+            return Response({'calendars': {'primary': {'busy': []}}})
+        return Response({'id': 'abc123'})
+
+    monkeypatch.setattr(calendar_agent.requests, 'request', fake_request)
     start = datetime(2026, 12, 14, 14, tzinfo=timezone.utc)
     end = start + timedelta(minutes=30)
     assert calendar_agent.busy_periods('access', start, end) == []
     calendar_agent.create_event('access', 'abc123', 'student@example.com',
                                 'Research', {'start': start.isoformat(), 'end': end.isoformat()})
-    assert calls[0][1].endswith('/freeBusy')
-    assert calls[1][2]['params']['sendUpdates'] == 'all'
-    assert calls[1][2]['json']['attendees'][0]['email'] == 'student@example.com'
+    assert calls[0][1].endswith('/users/me/calendarList')
+    assert calls[1][1].endswith('/freeBusy')
+    assert calls[2][2]['params']['sendUpdates'] == 'all'
+    assert calls[2][2]['json']['attendees'][0]['email'] == 'student@example.com'
+
+
+def test_busy_secondary_calendar_is_excluded_from_interview_slots(monkeypatch):
+    start = datetime(2026, 12, 14, 14, tzinfo=timezone.utc)
+    end = start + timedelta(days=3)
+    secondary_busy = (start, start + timedelta(hours=1))
+    requested_ids = []
+
+    def fake_request(method, path, token, **kwargs):
+        if path == '/users/me/calendarList':
+            return {'items': [{'id': 'faculty@example.com', 'primary': True},
+                              {'id': 'other-calendar@example.com'}]}
+        requested_ids.extend(item['id'] for item in kwargs['json']['items'])
+        return {'calendars': {
+            'faculty@example.com': {'busy': []},
+            'other-calendar@example.com': {'busy': [{
+                'start': secondary_busy[0].isoformat(),
+                'end': secondary_busy[1].isoformat(),
+            }]},
+        }}
+
+    monkeypatch.setattr(calendar_agent, '_request', fake_request)
+    busy = calendar_agent.busy_periods('access', start, end)
+    slots = calendar_agent.slots_for_window('2026-12-14', '2026-12-16', 30,
+                                            'America/New_York', busy,
+                                            now=datetime(2026, 12, 13, tzinfo=timezone.utc))
+    assert requested_ids == ['faculty@example.com', 'other-calendar@example.com']
+    assert busy == [secondary_busy]
+    assert all(not (datetime.fromisoformat(slot['start']) < secondary_busy[1]
+                    and datetime.fromisoformat(slot['end']) > secondary_busy[0])
+               for slot in slots)
+
+
+def test_calendar_list_scope_error_requests_reconnect(monkeypatch):
+    class Response:
+        status_code = 403
+
+        def raise_for_status(self):
+            raise requests.HTTPError('403')
+
+        def json(self):
+            return {'error': {'errors': [{'reason': 'insufficientPermissions'}]}}
+
+    monkeypatch.setattr(calendar_agent.requests, 'request', lambda *args, **kwargs: Response())
+    try:
+        calendar_agent.calendar_ids('access')
+    except calendar_agent.CalendarError as error:
+        assert 'Reconnect Google Calendar' in str(error)
+    else:
+        raise AssertionError('The app must not use primary-only availability after a scope error')
 
 
 def test_disabled_calendar_api_gives_actionable_error(monkeypatch):
@@ -296,6 +357,19 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     student_page = client.get('/messages/100')
     assert b'Available choices' in student_page.data
     assert b'Choose this time' in student_page.data
+    first_slot = offers[0]['slots'][0]
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [
+        (datetime.fromisoformat(first_slot['start']),
+         datetime.fromisoformat(first_slot['end']))])
+    changed_page = client.get('/messages/100')
+    assert b'No longer available' in changed_page.data
+    assert changed_page.data.count(b'Choose this time') == len(offers[0]['slots']) - 1
+    monkeypatch.setattr(calendar_agent, 'busy_periods',
+                        lambda *args: (_ for _ in ()).throw(calendar_agent.CalendarError('Unavailable')))
+    unavailable_page = client.get('/messages/100')
+    assert b'Live calendar availability could not be checked' in unavailable_page.data
+    assert b'Choose this time' not in unavailable_page.data
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     booked = client.post(f"/messages/100/interviews/{offers[0]['offer_id']}/book", data={
         'csrf_token': student_token, 'slot_index': '0'}, follow_redirects=True)
     assert booked.status_code == 200

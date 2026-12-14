@@ -110,7 +110,8 @@ Workflow changes take effect after they are merged into the default branch.
 ## Interview calendar assistant (Docker Compose)
 
 Faculty can connect their own Google Calendar from an application message thread.
-The assistant checks FreeBusy, spreads up to three interview times across the
+The assistant checks FreeBusy across every calendar on that Google account,
+spreads up to three interview times across the
 selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
 offer. Faculty must approve the offer. The student chooses a slot in the same
 thread; the app rechecks availability and creates a private, busy Google event
@@ -154,7 +155,12 @@ send email to faculty; faculty messages to students use the existing mailer.
    ```
 
 4. Log in as faculty, open **Messages** and an applicant thread, and click
-   **Connect Google Calendar**. Students do not need Google accounts connected.
+   **Connect Google Calendar**. Existing connections made before the
+   calendar-list permission was added must use **Reconnect Google Calendar**
+   once to grant that permission. Students do not need Google accounts
+   connected. Open offers are checked again against live availability when a
+   student views the conversation and when they book; newly busy choices are
+   hidden from the student.
 
 If **Find available times** says the Google Calendar API is disabled, enable
 **Google Calendar API** in the same Google Cloud project that owns your OAuth

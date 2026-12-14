@@ -14,7 +14,8 @@ TOKEN_URL = 'https://oauth2.googleapis.com/token'
 API_URL = 'https://www.googleapis.com/calendar/v3'
 PROMPT_VERSION = 'calendar-scheduling-v1'
 SCOPES = ('https://www.googleapis.com/auth/calendar.events',
-          'https://www.googleapis.com/auth/calendar.events.freebusy')
+          'https://www.googleapis.com/auth/calendar.events.freebusy',
+          'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
 
 
 class CalendarError(Exception):
@@ -102,6 +103,10 @@ def _request(method, path, token, **kwargs):
                 'Google Calendar API is disabled for this OAuth project. '
                 'Enable Google Calendar API in Google Cloud, then try again.'
             ) from exc
+        if response.status_code == 403 and 'insufficientPermissions' in reasons:
+            raise CalendarError(
+                'Reconnect Google Calendar to grant permission to check all your calendars.'
+            ) from exc
         if response.status_code in (401, 403):
             raise CalendarError(
                 'Google Calendar denied access. Check the Calendar API and permissions, '
@@ -112,19 +117,49 @@ def _request(method, path, token, **kwargs):
         raise CalendarError('Google Calendar could not complete this request. Please try again.') from exc
 
 
+def calendar_ids(token):
+    """Return every calendar visible to the connected Google account."""
+    ids = []
+    page_token = None
+    while True:
+        params = {'maxResults': 250, 'showHidden': 'true'}
+        if page_token:
+            params['pageToken'] = page_token
+        data = _request('GET', '/users/me/calendarList', token, params=params)
+        for calendar in data.get('items', []):
+            identifier = calendar.get('id')
+            if identifier and not calendar.get('deleted') and identifier not in ids:
+                ids.append(identifier)
+        page_token = data.get('nextPageToken')
+        if not page_token:
+            break
+    if not ids:
+        raise CalendarError('Google Calendar did not return any calendars. Reconnect Google Calendar.')
+    return ids
+
+
 def busy_periods(token, start, end):
-    data = _request('POST', '/freeBusy', token, json={
-        'timeMin': start.isoformat(), 'timeMax': end.isoformat(),
-        'items': [{'id': 'primary'}],
-    })
-    calendar = data.get('calendars', {}).get('primary')
-    if calendar is None:
-        raise CalendarError('Google Calendar did not return primary calendar availability.')
-    if calendar.get('errors'):
-        raise CalendarError('Google Calendar could not read availability for the primary calendar.')
-    return [(datetime.fromisoformat(item['start'].replace('Z', '+00:00')),
-             datetime.fromisoformat(item['end'].replace('Z', '+00:00')))
-            for item in calendar.get('busy', [])]
+    """Combine Busy intervals from all calendars; fail if any cannot be checked."""
+    identifiers = calendar_ids(token)
+    busy = []
+    for offset in range(0, len(identifiers), 50):
+        batch = identifiers[offset:offset + 50]
+        data = _request('POST', '/freeBusy', token, json={
+            'timeMin': start.isoformat(), 'timeMax': end.isoformat(),
+            'items': [{'id': identifier} for identifier in batch],
+        })
+        calendars = data.get('calendars', {})
+        for identifier in batch:
+            calendar = calendars.get(identifier)
+            if calendar is None or calendar.get('errors'):
+                raise CalendarError(
+                    'Google Calendar could not check every calendar. No times were offered; '
+                    'review calendar access and try again.')
+            busy.extend(
+                (datetime.fromisoformat(item['start'].replace('Z', '+00:00')),
+                 datetime.fromisoformat(item['end'].replace('Z', '+00:00')))
+                for item in calendar.get('busy', []))
+    return busy
 
 
 def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None):

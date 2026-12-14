@@ -2232,6 +2232,8 @@ th.sortable.desc::after {
 .assistant-eyebrow { color: #315fa5; font-size: .78rem; font-weight: 700; letter-spacing: .09em; text-transform: uppercase; }
 .assistant-connected { background: #dff5e9; color: #166534; border-radius: 999px; padding: .4rem .75rem; font-size: .85rem; font-weight: 700; }
 .assistant-intro { color: #43576a; max-width: 48rem; }
+.assistant-connection-actions { display: flex; flex-wrap: wrap; gap: .75rem 1.25rem; align-items: center; margin-bottom: 1rem; }
+.assistant-zone-note { color: #526675; font-size: .9rem; margin: -.25rem 0 0; }
 .assistant-steps { display: flex; flex-wrap: wrap; gap: .5rem 1.5rem; list-style: none; padding: 0; margin: 1.25rem 0; color: #486176; }
 .assistant-steps li { display: flex; align-items: center; gap: .45rem; }
 .assistant-steps span { display: inline-flex; justify-content: center; align-items: center; width: 1.5rem; height: 1.5rem; border-radius: 50%; background: #e1ebfa; color: #215b9f; font-size: .8rem; font-weight: 700; }

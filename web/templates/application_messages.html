@@ -55,6 +55,9 @@
       {% if interview_offers %}
       <section class="interview-panel" aria-label="Interview offers">
         <h2>Interview times</h2>
+        {% if calendar_availability_error and current_user.role == 'student' %}
+        <p>Live calendar availability could not be checked right now. Please try again later or ask the faculty member for new times.</p>
+        {% endif %}
         {% for offer in interview_offers %}
         <div class="interview-offer">
           {% if offer.status == 'booked' %}
@@ -78,6 +81,7 @@
             <div class="interview-choice">
               <span>{{ format_calendar_slot(slot, offer.zone_name) }}</span>
               {% if slot.start <= calendar_now %}<span>Time passed</span>
+              {% elif current_user.role == 'student' and offer.available_slots is defined and not offer.available_slots[loop.index0] %}<span>No longer available</span>
               {% elif current_user.role == 'student' and conversation.status != 'rejected' %}
               <form method="post" action="{{ url_for('book_interview_slot', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -111,16 +115,19 @@
           {% endif %}
           <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Connect Google Calendar</a>
         {% else %}
-          <p class="assistant-intro">Describe when you would like to interview. I’ll interpret the request, check your calendar, and prepare times and a message for your review.</p>
+          <p class="assistant-intro">Describe when you would like to interview. I’ll interpret the request, check all calendars in your connected Google account, and prepare times and a message for your review.</p>
           <ol class="assistant-steps" aria-label="Scheduling steps">
             <li><span>1</span> Describe</li>
             <li><span>2</span> Review times</li>
             <li><span>3</span> Send offer</li>
           </ol>
-          <form method="post" action="{{ url_for('calendar_disconnect') }}" class="calendar-disconnect">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            <button type="submit" class="message-delete">Disconnect Google Calendar</button>
-          </form>
+          <div class="assistant-connection-actions">
+            <a href="{{ url_for('calendar_connect') }}">Reconnect Google Calendar</a>
+            <form method="post" action="{{ url_for('calendar_disconnect') }}" class="calendar-disconnect">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="message-delete">Disconnect Google Calendar</button>
+            </form>
+          </div>
           <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             {% if calendar_ai_available %}
@@ -139,14 +146,16 @@
                 </select>
               </label>
               <label>Time zone
-                <select name="zone_name">
+                <select id="interview-zone" name="zone_name" data-previous="{{ calendar_form.get('zone_name', '') }}">
                   <option value="America/New_York" {% if calendar_form.get('zone_name', 'America/New_York') == 'America/New_York' %}selected{% endif %}>Eastern</option>
                   <option value="America/Chicago" {% if calendar_form.get('zone_name') == 'America/Chicago' %}selected{% endif %}>Central</option>
                   <option value="America/Denver" {% if calendar_form.get('zone_name') == 'America/Denver' %}selected{% endif %}>Mountain</option>
                   <option value="America/Los_Angeles" {% if calendar_form.get('zone_name') == 'America/Los_Angeles' %}selected{% endif %}>Pacific</option>
+                  <option value="Asia/Kolkata" {% if calendar_form.get('zone_name') == 'Asia/Kolkata' %}selected{% endif %}>India (Kolkata)</option>
                 </select>
               </label>
             </div>
+            <p class="assistant-zone-note">Suggested times use this time zone, which may differ from the time zone shown in Google Calendar.</p>
             <details class="assistant-manual" {% if calendar_form.get('start_date') or calendar_form.get('end_date') or not calendar_ai_available %}open{% endif %}>
               <summary>Choose exact dates instead</summary>
               <p>Set both dates within a 14-day range. Exact dates take priority over the request above.</p>
@@ -162,7 +171,7 @@
             <span class="assistant-eyebrow">Availability checked</span>
             <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
-            <p>These times are visible to you now. The student can choose one after you send the offer; no calendar event is created until then.</p>
+            <p>These times are visible to you now. Click Find available times again after changing your calendar. The student can choose a time after you send the offer; no calendar event is created until then.</p>
             <h4>Proposed times</h4>
             <ul class="interview-preview-slots">
               {% for slot in calendar_preview.slots %}
@@ -196,6 +205,17 @@
     <script>
       window.addEventListener('load', function () {
         document.getElementById('interview-preview').scrollIntoView({block: 'start'});
+      });
+    </script>
+    {% endif %}
+    {% if current_user.role == 'faculty' and conversation.status != 'rejected' and calendar_connected %}
+    <script>
+      window.addEventListener('DOMContentLoaded', function () {
+        const select = document.getElementById('interview-zone');
+        if (!select || select.dataset.previous) return;
+        const detected = Intl.DateTimeFormat().resolvedOptions().timeZone;
+        const zone = detected === 'Asia/Calcutta' ? 'Asia/Kolkata' : detected;
+        if (Array.from(select.options).some(option => option.value === zone)) select.value = zone;
       });
     </script>
     {% endif %}
