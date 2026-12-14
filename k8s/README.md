@@ -1,82 +1,144 @@
-# Deploying LabsAtYale on Minikube
+# Minikube releases
 
-The web, analytics, and mailer services use PostgreSQL. NGINX Ingress sends
-`labsatyale.local` to the stable web service, with an optional weighted canary.
-Stable and canary replicas share the same PostgreSQL database.
+Minikube uses Docker Desktop as its driver, but its images and PostgreSQL data
+are separate from Docker Compose. The release tool builds web and analytics
+images tagged with the current Git commit (`git-<sha>`) inside Minikube. Stable,
+mailer, and analytics use images from the same commit. A canary starts at 0%
+traffic, so you can check it before enabling the Ingress split.
 
-## Setup
+Run commands from the repository root. Commit changes in `web/` and
+`analytics/` before building a release. The tool refuses an uncommitted Docker
+build context. It also refuses a canary while stable still uses SQLite.
+
+## Start Minikube
+
+Open Docker Desktop, then run:
 
 ```bash
 minikube start --driver=docker
 minikube addons enable ingress
-minikube image build -t labsatyale-web:v1 web/
-minikube image build -t labsatyale-analytics:v1 analytics/
+kubectl config current-context   # should print minikube
 ```
 
-Add `POSTGRES_PASSWORD` and `APP_SECRET_KEY` to `.env`. Create the Secret and the
-schema ConfigMap before applying the Deployment. The PostgreSQL init script
-creates both service databases on a new volume.
+## Move an existing SQLite cluster to PostgreSQL
+
+The Docker Compose migration did **not** move the Minikube volumes. Back up the
+old `web-data` and `analytics-data` PVCs before switching stable. The old
+SQLite pods must stop writing while those backups are made.
 
 ```bash
-kubectl create secret generic labsatyale-secrets --from-env-file=.env
+kubectl delete -f k8s/canary/web-canary.yaml --ignore-not-found
+kubectl scale deployment/web-stable deployment/analytics --replicas=0
+# If deployment/message-mailer exists, scale it to 0 too.
+kubectl get pods -l app=web,track=stable
+kubectl get pods -l app=analytics
+```
+
+Wait until the old web and analytics pods have disappeared (and the mailer pod,
+if present). Then mount their volumes read-only and make backup files:
+
+```bash
+kubectl apply -f k8s/migration/sqlite-export.yaml
+kubectl wait --for=condition=Ready pod/sqlite-export --timeout=120s
+kubectl exec sqlite-export -- python -c "import sqlite3; s=sqlite3.connect('file:/old-web/labsatyale.sqlite?mode=ro',uri=True); t=sqlite3.connect('/tmp/web.sqlite'); s.backup(t); t.close(); s.close()"
+kubectl exec sqlite-export -- python -c "import sqlite3; s=sqlite3.connect('file:/old-analytics/ab_events.sqlite?mode=ro',uri=True); t=sqlite3.connect('/tmp/analytics.sqlite'); s.backup(t); t.close(); s.close()"
+kubectl exec sqlite-export -- cat /tmp/web.sqlite > /private/tmp/labsatyale-minikube-web.sqlite
+kubectl exec sqlite-export -- cat /tmp/analytics.sqlite > /private/tmp/labsatyale-minikube-analytics.sqlite
+kubectl delete -f k8s/migration/sqlite-export.yaml
+```
+
+Keep both backup files. The migration script supports the older Minikube schema:
+missing messaging, AI cache, and Elo tables start empty, and legacy class years
+are converted to minimum standings. Existing rows and résumé bytes are
+verified as they are copied.
+
+Add `POSTGRES_PASSWORD` and `APP_SECRET_KEY` to your local `.env`. Refresh the
+existing Secret and create the schema ConfigMap. The commands work whether the
+resources already exist or not, and do not print their values.
+
+```bash
+kubectl create secret generic labsatyale-secrets --from-env-file=.env --dry-run=client -o yaml | kubectl apply -f -
 kubectl create configmap postgres-schema \
   --from-file=k8s-init.sql=postgres/k8s-init.sql \
   --from-file=web.sql=postgres/schemas/web.sql \
-  --from-file=analytics.sql=postgres/schemas/analytics.sql
-kubectl apply -f k8s/
+  --from-file=analytics.sql=postgres/schemas/analytics.sql \
+  --dry-run=client -o yaml | kubectl apply -f -
+kubectl apply -f k8s/postgres.yaml
 kubectl rollout status deployment/postgres
-kubectl rollout status deployment/analytics
-kubectl rollout status deployment/web-stable
 ```
 
-PostgreSQL data is held in the `postgres-data` PVC. Keep that PVC when changing
-web or analytics images. The web application requires PostgreSQL; the old
-`web-data` and `analytics-data` SQLite PVCs are not mounted by these manifests.
+If the PostgreSQL PVC already contains data, keep its existing password; the
+Secret alone cannot change the stored database password. The transfer script
+requires empty PostgreSQL tables and refuses to overwrite existing rows.
 
-## Transfer existing SQLite data to Minikube
-
-For an existing deployment, stop the web, analytics, mailer, and canary writers,
-then take SQLite backups. Run the migration script against the empty PostgreSQL
-databases through a local port forward. Use the same `POSTGRES_PASSWORD` in the
-local `.env` that was loaded into the Kubernetes Secret.
+In one terminal, run:
 
 ```bash
-kubectl scale deployment/web-stable deployment/analytics deployment/message-mailer --replicas=0
-kubectl scale deployment/web-canary --replicas=0  # if the canary exists
 kubectl port-forward svc/postgres 5433:5432
 ```
 
-In another terminal, run `scripts/migrate_sqlite_to_postgres.py` with the two
-SQLite backup paths and `--port 5433`. The script verifies every copied row and
-refuses a nonempty destination. After it finishes, scale the Deployments back
-up (stable 2, analytics 1, mailer 1). Keep the SQLite backups until you have
-checked the site and analytics dashboard.
-
-## Open the site
-
-With the Docker driver on macOS, run `minikube tunnel` in a terminal, and map
-`labsatyale.local` to `127.0.0.1` in `/etc/hosts`. Open
-`http://labsatyale.local`. To inspect analytics, run
-`kubectl port-forward svc/analytics 8000:8000` and open
-`http://localhost:8000`.
-
-## Canary release
+In another terminal, run:
 
 ```bash
-minikube image build -t labsatyale-web:v2 web/
-kubectl apply -f k8s/canary/
+python scripts/migrate_sqlite_to_postgres.py \
+  --web-sqlite /private/tmp/labsatyale-minikube-web.sqlite \
+  --analytics-sqlite /private/tmp/labsatyale-minikube-analytics.sqlite \
+  --port 5433
+```
+
+After every table verifies, deploy the PostgreSQL stable release. This builds
+fresh Minikube images from one committed Git revision and updates the web,
+analytics, and mailer Deployments together:
+
+```bash
+python scripts/minikube_release.py stable
+```
+
+For a brand-new installation with an intentionally empty database, use
+`python scripts/minikube_release.py stable --allow-empty` instead.
+
+Check the stable service directly before using the canary:
+
+```bash
+kubectl port-forward svc/web-stable 8081:80
+```
+
+Open `http://localhost:8081` in a browser. Check login, fellowships,
+applications, messages, résumé downloads, and the analytics dashboard.
+`X-App-Version` should show the Git image tag. Keep the SQLite backups until
+you have verified the migrated data.
+
+## Release a canary
+
+Commit the proposed code first, then run:
+
+```bash
+python scripts/minikube_release.py canary
+kubectl port-forward svc/web-canary 8082:80
+```
+
+Open `http://localhost:8082` and check the changed route and authenticated
+workflow. The canary Ingress remains at 0% during this direct check. When it is
+ready for real traffic, run:
+
+```bash
 kubectl annotate ingress web-canary --overwrite nginx.ingress.kubernetes.io/canary-weight=10
 ```
 
-Each web response has an `X-App-Version` header. To promote the canary:
+To observe the split through NGINX Ingress on macOS, run `minikube tunnel` in
+another terminal, map `labsatyale.local` to `127.0.0.1` in `/etc/hosts`, and
+check the `X-App-Version` response header. `kubectl port-forward` does not need
+the tunnel.
+
+To stop the canary before promotion, run
+`kubectl delete -f k8s/canary/web-canary.yaml`. To promote it, stay on the same
+Git commit used to build the canary and run:
 
 ```bash
-kubectl set image deployment/web-stable web=labsatyale-web:v2
-kubectl set env deployment/web-stable -c web APP_VERSION=v2
-kubectl rollout status deployment/web-stable
-kubectl delete -f k8s/canary/
+python scripts/minikube_release.py promote
 ```
 
-Update the manifest image tags after promotion. The mailer image should be
-updated alongside the web image. To roll back before promotion, delete the
-canary manifest; stable and canary use the same database.
+Promotion updates stable, mailer, and analytics to the same commit-tagged
+images, waits for their rollouts, then removes the canary. A code rollback does
+not undo a database schema change, so database changes must remain compatible
+with both web versions during a canary release.

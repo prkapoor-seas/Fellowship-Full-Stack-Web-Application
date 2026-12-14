@@ -123,6 +123,10 @@ docker compose up --build
 - Message mailer: background service that delivers faculty messages to students by email
 - PostgreSQL: `localhost:5432`, with data in the `postgres-data` volume
 
+For Minikube, follow [the Kubernetes release guide](k8s/README.md). It uses
+commit-tagged images, verifies the PostgreSQL cutover, and starts canary
+traffic at 0% until the new release has been checked directly.
+
 ### Migrating an existing Docker Compose installation
 
 Keep your original SQLite files and analytics volume as backups. The migration

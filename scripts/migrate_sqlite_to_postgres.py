@@ -24,6 +24,16 @@ WEB_TABLES = (
     'student_preferences', 'matches',
 )
 ANALYTICS_TABLES = ('ab_events', 'genai_approach_ratings', 'genai_elo_events')
+OPTIONAL_WEB_TABLES = {
+    'application_messages', 'ai_result_cache', 'ai_rate_events',
+    'genai_description_comparisons',
+}
+OPTIONAL_ANALYTICS_TABLES = {'genai_approach_ratings', 'genai_elo_events'}
+LEGACY_STANDING_RANKS = {
+    '2026': 4, '2027': 3, '2028': 2, '2029': 1,
+    'Freshman': 1, 'Sophomore': 2, 'Junior': 3, 'Senior': 4, 'Masters': 5,
+}
+LEGACY_STANDING_NAMES = {1: 'Freshman', 2: 'Sophomore', 3: 'Junior', 4: 'Senior', 5: 'Masters'}
 IDENTITY_COLUMNS = {
     'labs': 'lab_num', 'fellowships': 'fellowship_id',
     'applications': 'application_id', 'application_messages': 'message_id',
@@ -46,6 +56,32 @@ def fingerprint(row):
     return digest.hexdigest()
 
 
+def with_legacy_standings(table, columns, rows):
+    """Fill fields introduced after the older Minikube SQLite schema."""
+    if table == 'students' and 'academic_standing' not in columns:
+        index = columns.index('class_year')
+        converted = []
+        for row in rows:
+            year = row[index]
+            rank = LEGACY_STANDING_RANKS.get(str(year)) if year is not None else None
+            if year is not None and rank is None:
+                raise RuntimeError(f'Unknown legacy student class year: {year}')
+            converted.append((*row, LEGACY_STANDING_NAMES.get(rank)))
+        return columns + ['academic_standing'], converted
+    if table == 'fellowships' and 'minimum_standing_rank' not in columns:
+        index = columns.index('class_years')
+        converted = []
+        for row in rows:
+            values = [part.strip() for part in (row[index] or '').split(',') if part.strip()]
+            unknown = [value for value in values if value not in LEGACY_STANDING_RANKS]
+            if unknown:
+                raise RuntimeError(f'Unknown legacy fellowship class years: {unknown}')
+            rank = min((LEGACY_STANDING_RANKS[value] for value in values), default=1)
+            converted.append((*row, rank))
+        return columns + ['minimum_standing_rank'], converted
+    return columns, rows
+
+
 def copy_database(source_path, target, tables):
     source_uri = f'file:{Path(source_path).resolve()}?mode=ro'
     with sqlite3.connect(source_uri, uri=True) as source:
@@ -53,15 +89,17 @@ def copy_database(source_path, target, tables):
         names = {row[0] for row in source.execute(
             "SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'"
         )}
-        if names != set(tables):
-            raise RuntimeError(f'{source_path}: table mismatch: missing={set(tables)-names}, extra={names-set(tables)}')
+        optional = OPTIONAL_WEB_TABLES if tables == WEB_TABLES else OPTIONAL_ANALYTICS_TABLES
+        missing = set(tables) - names
+        extra = names - set(tables)
+        if missing - optional or extra:
+            raise RuntimeError(f'{source_path}: table mismatch: missing={missing-optional}, extra={extra}')
         with target.cursor() as cursor:
             for table in tables:
-                cols = [row[1] for row in source.execute(f'PRAGMA table_info("{table}")')]
-                query = sql.SQL('SELECT {} FROM {}').format(
-                    sql.SQL(', ').join(map(sql.Identifier, cols)), sql.Identifier(table)
-                )
-                cursor.execute(query)
+                exists = table in names
+                cols = ([row[1] for row in source.execute(f'PRAGMA table_info("{table}")')]
+                        if exists else [])
+                cursor.execute(sql.SQL('SELECT 1 FROM {} LIMIT 1').format(sql.Identifier(table)))
                 if cursor.fetchone() is not None:
                     raise RuntimeError(f'Destination {table} is not empty; refusing to overwrite data')
 
@@ -71,7 +109,9 @@ def copy_database(source_path, target, tables):
                         raise RuntimeError('Destination legacy archive is not empty')
 
                 quoted = ', '.join('"' + col + '"' for col in cols)
-                rows = source.execute(f'SELECT {quoted} FROM "{table}"').fetchall()
+                rows = (source.execute(f'SELECT {quoted} FROM "{table}"').fetchall()
+                        if exists else [])
+                insert_cols, insert_rows = with_legacy_standings(table, cols, rows)
                 active_rows = rows
                 orphan_rows = []
                 if table == 'saved_fellowships':
@@ -81,11 +121,11 @@ def copy_database(source_path, target, tables):
                 if rows:
                     insert = sql.SQL('INSERT INTO {} ({}) VALUES ({})').format(
                         sql.Identifier(table),
-                        sql.SQL(', ').join(map(sql.Identifier, cols)),
-                        sql.SQL(', ').join(sql.Placeholder() for _ in cols),
+                        sql.SQL(', ').join(map(sql.Identifier, insert_cols)),
+                        sql.SQL(', ').join(sql.Placeholder() for _ in insert_cols),
                     )
                     if active_rows:
-                        cursor.executemany(insert, active_rows)
+                        cursor.executemany(insert, insert_rows if table != 'saved_fellowships' else active_rows)
                     if orphan_rows:
                         archive = sql.SQL('INSERT INTO legacy_orphaned_saved_fellowships ({}) VALUES ({})').format(
                             sql.SQL(', ').join(map(sql.Identifier, cols)),
@@ -93,8 +133,14 @@ def copy_database(source_path, target, tables):
                         )
                         cursor.executemany(archive, orphan_rows)
 
-                cursor.execute(query)
-                copied = cursor.fetchall()
+                if exists:
+                    query = sql.SQL('SELECT {} FROM {}').format(
+                        sql.SQL(', ').join(map(sql.Identifier, cols)), sql.Identifier(table)
+                    )
+                    cursor.execute(query)
+                    copied = cursor.fetchall()
+                else:
+                    copied = []
                 if table == 'saved_fellowships':
                     archive_query = sql.SQL('SELECT {} FROM legacy_orphaned_saved_fellowships').format(
                         sql.SQL(', ').join(map(sql.Identifier, cols))
@@ -108,7 +154,7 @@ def copy_database(source_path, target, tables):
 
                 column = IDENTITY_COLUMNS.get(table)
                 if column:
-                    highest = max((row[cols.index(column)] for row in rows), default=0)
+                    highest = max((row[cols.index(column)] for row in rows), default=0) if exists else 0
                     cursor.execute('SELECT pg_get_serial_sequence(%s, %s)', (table, column))
                     sequence = cursor.fetchone()[0]
                     cursor.execute('SELECT setval(%s, %s, %s)',

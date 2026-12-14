@@ -12,7 +12,7 @@ spec:
     spec:
       containers:
         - name: message-mailer
-          image: labsatyale-web:v1
+          image: labsatyale-web:SET_BY_RELEASE_SCRIPT
           imagePullPolicy: Never
           command: ["python", "-u", "/app/message_mailer.py"]
           env:
