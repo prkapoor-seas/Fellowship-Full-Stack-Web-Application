@@ -133,7 +133,7 @@ def upsert_comment(api_url, repository, pr_number, token, summary):
 
 
 def get_current_pull_request(event, api_url, repository, token):
-    """Resolve the PR behind a completed PR test run and ignore stale runs."""
+    """Resolve the open PR behind a completed test run and ignore stale runs."""
     run = event["workflow_run"]
     if run.get("event") != "pull_request":
         return None
@@ -149,7 +149,6 @@ def get_current_pull_request(event, api_url, repository, token):
             f"{api_url}/repos/{repository}/pulls/{pr_number}", token
         )
         if (pull_request.get("state") == "open"
-                and not pull_request.get("draft")
                 and pull_request.get("head", {}).get("sha") == run["head_sha"]
                 and pull_request.get("base", {}).get("repo", {}).get("full_name") == repository):
             return pull_request
@@ -166,11 +165,11 @@ def main():
     api_url = os.environ.get("GITHUB_API_URL", "https://api.github.com")
     pull_request = get_current_pull_request(event, api_url, repository, token)
     if pull_request is None:
-        print("No current, non-draft PR for this completed test run; skipping summary.")
+        print("No current open PR for this completed test run; skipping summary.")
         return
     api_key = os.environ.get("GEMINI_API_KEY")
     if not api_key:
-        raise RuntimeError("GEMINI_API_KEY is required for a non-draft PR summary.")
+        raise RuntimeError("GEMINI_API_KEY is required for a PR summary.")
     pr_number = pull_request["number"]
     max_chars = int(os.environ.get("PR_SUMMARY_MAX_DIFF_CHARS", "60000"))
 
