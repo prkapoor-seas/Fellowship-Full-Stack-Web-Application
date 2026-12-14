@@ -1040,7 +1040,10 @@ def preview_interview_offer(application_id):
                 'slots': slots,
             })
         cached_draft = get_cached_ai_result(draft_cache_key) if draft_cache_key else None
-        if cached_draft is not None:
+        if availability_windows is not None:
+            draft = calendar_agent.draft_revised_offer(
+                conversation['student_name'], slots, zone_name, duration)
+        elif cached_draft is not None:
             draft = cached_draft['draft']
         else:
             draft = calendar_agent.draft_offer(conversation['fellowship_name'], slots,

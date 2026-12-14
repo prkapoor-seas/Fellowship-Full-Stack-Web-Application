@@ -217,6 +217,24 @@ def test_interview_draft_states_length_and_ai_prompt_receives_it(monkeypatch):
     assert '45 minutes' in prompts[0]
 
 
+def test_revised_offer_draft_acknowledges_student_and_lists_selected_slots():
+    eastern = calendar_agent.ZoneInfo('America/New_York')
+    starts = [datetime(2026, 12, 16, 12, tzinfo=eastern),
+              datetime(2026, 12, 17, 15, tzinfo=eastern),
+              datetime(2026, 12, 21, 10, 30, tzinfo=eastern)]
+    slots = [{'start': start.astimezone(timezone.utc).isoformat(),
+              'end': (start + timedelta(minutes=30)).astimezone(timezone.utc).isoformat()}
+             for start in starts]
+    draft = calendar_agent.draft_revised_offer('Pranay Kapoor', slots,
+                                                'America/New_York', 30)
+    assert draft.startswith('Hi Pranay,\n\nNo worries. Please find revised interview slots below.')
+    assert 'Interview length: 30 minutes.' in draft
+    assert '• Wed, Dec 16 at 12:00 PM EST' in draft
+    assert '• Thu, Dec 17 at 3:00 PM EST' in draft
+    assert '• Mon, Dec 21 at 10:30 AM EST' in draft
+    assert draft.endswith('Please choose a time in this conversation.')
+
+
 def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_path, monkeypatch):
     path = tmp_path / 'cached-interviews.sqlite'
     _create_database(path)
@@ -442,6 +460,9 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
     assert preview['zone_name'] == 'America/New_York'
     assert preview['availability_windows'] == windows
     assert len(preview['slots']) == 5
+    assert preview['draft'].startswith('Hi Alex,\n\nNo worries. Please find revised interview slots below.')
+    assert preview['draft'].count('• ') == 5
+    assert 'Interview length: 30 minutes.' in preview['draft']
     assert datetime.fromisoformat(preview['slots'][0]['start']) >= busy[0][1]
     assert len(analysis) == 1  # The interpretation is cached.
     assert len(checks) == 2  # Calendar availability is rechecked.

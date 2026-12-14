@@ -153,6 +153,8 @@ the stated windows, and the backend offers only future weekday times within
 those windows and the faculty's 9 AM–5 PM schedule, excluding Google Busy
 periods. Explicit EST/EDT is treated as Eastern time. The interpreted windows
 and proposed slots appear for faculty review; no offer is sent automatically.
+The editable draft addresses the student by first name, acknowledges the
+declined times, and lists the revised slots and interview length.
 The interpretation is cached, while Google availability is checked on each
 preview. If no times remain, the assistant asks for more availability.
 

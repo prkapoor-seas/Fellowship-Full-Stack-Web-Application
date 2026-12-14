@@ -478,6 +478,17 @@ def draft_offer(fellowship_name, slots, zone_name, duration, instruction='', use
             + '\n\nPlease choose a time in this conversation.')
 
 
+def draft_revised_offer(student_name, slots, zone_name, duration):
+    """Acknowledge a declined offer with a personalized, editable replacement."""
+    first_name = student_name.strip().split()[0] if student_name.strip() else 'there'
+    labels = [format_slot(slot, zone_name) for slot in slots]
+    return (f'Hi {first_name},\n\n'
+            'No worries. Please find revised interview slots below.\n\n'
+            f'Interview length: {duration} minutes.\n\n'
+            'Available times:\n' + '\n'.join(f'• {label}' for label in labels)
+            + '\n\nPlease choose a time in this conversation.')
+
+
 def create_event(token, event_id, student_email, fellowship_name, slot):
     payload = {
         'id': event_id,
