@@ -134,8 +134,12 @@ def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None):
     except (ValueError, ZoneInfoNotFoundError) as exc:
         raise CalendarError('Choose valid dates, duration, and time zone.') from exc
     now = now or datetime.now(timezone.utc)
-    if duration not in (15, 30, 45, 60) or last < first or (last-first).days > 13:
-        raise CalendarError('Choose a 15–60 minute interview within a 14-day window.')
+    if duration not in (15, 30, 45, 60):
+        raise CalendarError('Choose a 15, 30, 45, or 60 minute interview.')
+    if last < first:
+        raise CalendarError('Last day must be on or after first day.')
+    if (last - first).days > 13:
+        raise CalendarError('Choose a date range of at most 14 days.')
     if first < now.astimezone(zone).date() or (first-now.astimezone(zone).date()).days > 60:
         raise CalendarError('Choose dates from today through the next 60 days.')
     by_day = []

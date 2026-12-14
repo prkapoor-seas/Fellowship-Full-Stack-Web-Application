@@ -124,6 +124,9 @@ The request is validated before Calendar is queried; availability,
 authorization, and booking are deterministic backend operations. AI previews
 are limited to five per faculty member per hour. Without Gemini, faculty can
 enter dates manually and the assistant uses a plain invitation template.
+Leaving both dates and the scheduling request blank searches the next seven
+days. A custom first and last day can span at most 14 days; invalid entries
+remain in the form so the faculty member can correct them.
 Student replies still do not
 send email to faculty; faculty messages to students use the existing mailer.
 

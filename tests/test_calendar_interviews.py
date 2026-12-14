@@ -136,6 +136,26 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     })
     assert response.status_code == 200
     assert b'Template draft' in response.data
+    default_search = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'duration': '30',
+        'zone_name': 'America/New_York',
+    })
+    assert default_search.status_code == 200
+    assert b'Proposed times' in default_search.data
+
+    first_day = date.today() + timedelta(days=2)
+    last_day = first_day + timedelta(days=20)
+    too_long = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'start_date': first_day.isoformat(),
+        'end_date': last_day.isoformat(), 'duration': '30',
+        'zone_name': 'America/New_York', 'instruction': 'afternoons',
+    })
+    assert too_long.status_code == 200
+    assert b'Choose a date range of at most 14 days' in too_long.data
+    assert f'value="{first_day.isoformat()}"'.encode() in too_long.data
+    assert f'value="{last_day.isoformat()}"'.encode() in too_long.data
+    assert b'value="afternoons"' in too_long.data
+    assert b'Proposed times' not in too_long.data
 
 
 def test_changed_encryption_key_prompts_faculty_to_reconnect(client, tmp_path, monkeypatch):

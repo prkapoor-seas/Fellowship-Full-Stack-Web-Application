@@ -105,23 +105,30 @@
           {% endif %}
           <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Connect Google Calendar</a>
         {% else %}
-          <p>Describe when you want to interview, or choose dates below. The assistant checks your calendar and drafts an offer for your approval.</p>
+          <p>Choose both dates for a custom search of up to 14 days, or describe a time window with both dates blank. Leave all three blank to search the next seven days. The assistant checks your calendar and drafts an offer for your approval.</p>
           <form method="post" action="{{ url_for('calendar_disconnect') }}" class="calendar-disconnect">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             <button type="submit" class="message-delete">Disconnect Google Calendar</button>
           </form>
           <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}">
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            <label>First day <input type="date" name="start_date" /></label>
-            <label>Last day <input type="date" name="end_date" /></label>
+            <label>First day <input type="date" name="start_date" value="{{ calendar_form.get('start_date', '') }}" /></label>
+            <label>Last day <input type="date" name="end_date" value="{{ calendar_form.get('end_date', '') }}" /></label>
             <label>Interview length
-              <select name="duration"><option value="30">30 minutes</option><option value="45">45 minutes</option><option value="60">60 minutes</option></select>
+              <select name="duration">
+                {% for minutes in (15, 30, 45, 60) %}<option value="{{ minutes }}" {% if calendar_form.get('duration', '30')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}
+              </select>
             </label>
             <label>Time zone
-              <select name="zone_name"><option value="America/New_York">Eastern</option><option value="America/Chicago">Central</option><option value="America/Denver">Mountain</option><option value="America/Los_Angeles">Pacific</option></select>
+              <select name="zone_name">
+                <option value="America/New_York" {% if calendar_form.get('zone_name', 'America/New_York') == 'America/New_York' %}selected{% endif %}>Eastern</option>
+                <option value="America/Chicago" {% if calendar_form.get('zone_name') == 'America/Chicago' %}selected{% endif %}>Central</option>
+                <option value="America/Denver" {% if calendar_form.get('zone_name') == 'America/Denver' %}selected{% endif %}>Mountain</option>
+                <option value="America/Los_Angeles" {% if calendar_form.get('zone_name') == 'America/Los_Angeles' %}selected{% endif %}>Pacific</option>
+              </select>
             </label>
             <label class="interview-full">Scheduling request (or optional context when dates are set)
-              <input type="text" name="instruction" maxlength="500" placeholder="For example: offer 30-minute interviews next week" />
+              <input type="text" name="instruction" maxlength="500" placeholder="For example: offer 30-minute interviews next week" value="{{ calendar_form.get('instruction', '') }}" />
             </label>
             <button type="submit" class="btn btn--primary">Find available times</button>
           </form>

@@ -12,7 +12,7 @@ import hmac
 import logging
 from datetime import date, datetime, time, timedelta, timezone
 from urllib.parse import urlencode
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pymupdf
 from itsdangerous import URLSafeTimedSerializer
@@ -737,7 +737,7 @@ def application_messages(application_id):
     return _render_application_messages(conversation)
 
 
-def _render_application_messages(conversation, preview=None):
+def _render_application_messages(conversation, preview=None, calendar_form=None):
     if preview is None and current_user.role == 'faculty':
         stored = session.get('interview_preview')
         if (stored and stored.get('application_id') == conversation['application_id']
@@ -755,6 +755,7 @@ def _render_application_messages(conversation, preview=None):
                            calendar_reconnect_required=bool(encrypted and not connected),
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
+                           calendar_form=calendar_form or {},
                            calendar_now=datetime.now(timezone.utc).isoformat(),
                            calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
                            format_calendar_slot=calendar_agent.format_slot)
@@ -836,8 +837,13 @@ def preview_interview_offer(application_id):
     duration = request.form.get('duration', '30')
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
+    calendar_form = {'start_date': start_date, 'end_date': end_date,
+                     'duration': duration, 'zone_name': zone_name,
+                     'instruction': instruction}
     try:
         use_ai = False
+        if bool(start_date) != bool(end_date):
+            raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
         if instruction and not start_date and not end_date:
             if os.environ.get('GEMINI_API_KEY'):
                 use_ai, _ = consume_ai_rate_limit(
@@ -847,6 +853,13 @@ def preview_interview_offer(application_id):
                 raise calendar_agent.CalendarError('AI scheduling is unavailable or rate limited. Choose the dates manually.')
             start_date, end_date, duration = calendar_agent.interpret_request(
                 instruction, zone_name)
+        elif not start_date and not end_date:
+            try:
+                first = datetime.now(ZoneInfo(zone_name)).date() + timedelta(days=1)
+            except ZoneInfoNotFoundError as exc:
+                raise calendar_agent.CalendarError('Choose a valid time zone.') from exc
+            start_date = first.isoformat()
+            end_date = (first + timedelta(days=6)).isoformat()
         # Validate the window before making an external request.
         calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [])
         zone = ZoneInfo(zone_name)
@@ -861,14 +874,15 @@ def preview_interview_offer(application_id):
                                            zone_name, instruction, use_ai=use_ai)
     except calendar_agent.CalendarError as error:
         flash(str(error), 'warning')
-        return redirect(url_for('application_messages', application_id=application_id))
+        return _render_application_messages(conversation, calendar_form=calendar_form)
     session['interview_preview'] = {'application_id': application_id,
                                     'faculty_net_id': current_user.net_id,
                                     'slots': slots, 'zone_name': zone_name,
                                     'created_at': datetime.now(timezone.utc).timestamp(),
                                     'start_date': start_date, 'end_date': end_date,
                                     'duration': duration, 'draft': draft}
-    return _render_application_messages(conversation, preview=session['interview_preview'])
+    return _render_application_messages(conversation, preview=session['interview_preview'],
+                                        calendar_form=calendar_form)
 
 
 @app.route('/messages/<int:application_id>/interviews/send', methods=['POST'])
