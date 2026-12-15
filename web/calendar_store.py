@@ -7,6 +7,7 @@ from contextlib import closing
 from datetime import datetime, timezone
 
 import database
+import calendar_agent
 from db_connection import is_postgres
 
 
@@ -233,16 +234,29 @@ def claim_slot(application_id, offer_id, student_net_id, slot_index):
 
 def finish_booking(offer_id, event_id):
     with closing(_connection()) as conn:
-        row = conn.execute('''SELECT application_id FROM interview_offers
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('''SELECT application_id, faculty_net_id, slots_json,
+                                   selected_index, zone_name FROM interview_offers
             WHERE offer_id = ? AND status = 'booking' ''', (offer_id,)).fetchone()
         if not row:
             raise ValueError('Interview booking is no longer pending.')
+        conversation = database._conversation(
+            conn, row['application_id'], row['faculty_net_id'], lock=True)
+        slot = json.loads(row['slots_json'])[row['selected_index']]
+        scheduled_time = calendar_agent.format_slot(slot, row['zone_name'])
         conn.execute('''UPDATE interview_offers SET status = 'booked',
             calendar_event_id = ?, booking_started_at = NULL
             WHERE offer_id = ? AND status = 'booking' ''', (event_id, offer_id))
         conn.execute('''UPDATE interview_offers SET status = 'cancelled'
             WHERE application_id = ? AND offer_id != ? AND status = 'offered' ''',
             (row['application_id'], offer_id))
+        conn.execute('''INSERT INTO application_messages
+            (application_id, sender_net_id, recipient_net_id, body, email_status)
+            VALUES (?, ?, ?, ?, 'skipped')''',
+            (row['application_id'], conversation['student_net_id'],
+             conversation['faculty_net_id'],
+             f'{conversation["student_name"]} accepted an interview time for '
+             f'{conversation["fellowship_name"]}: {scheduled_time}.'))
         conn.commit()
 
 

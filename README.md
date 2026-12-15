@@ -121,7 +121,9 @@ spreads the requested number of interview times across the selected weekdays
 (9 AM–5 PM in the chosen time zone), and sends them on the faculty member's behalf
 after they start a request for that application. The student chooses a slot in the same
 thread; the app rechecks availability and creates a private, busy Google event
-with a student invitation. Rejected applications cannot offer or book times.
+with a student invitation. When the student books a time, faculty receives a
+message in the application conversation; no faculty email is sent. Rejected
+applications cannot offer or book times.
 Only one offer can be open at a time. Students can decline all proposed times
 and leave an optional note; faculty see this in Messages and can propose new
 times. Each offer expires after 48 hours or shortly before its last proposed time,

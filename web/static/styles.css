@@ -282,6 +282,9 @@ nav a.active {
   box-shadow: 0 4px 12px rgba(25, 118, 210, 0.3);
 }
 
+.btn--danger { background: #dc3545; color: #fff; }
+.btn--danger:hover { background: #c82333; }
+
 .btn--ghost:hover {
   background: #f1f5f9;
   border-color: #cbd5e1;
@@ -2225,6 +2228,11 @@ th.sortable.desc::after {
 .interview-panel { margin: 1.5rem 0; padding: 1.5rem; border: 1px solid #dbe4ee; border-radius: 14px; background: #fff; }
 .interview-panel h2 { margin-top: 0; }
 .interview-offer { padding: 1rem 0; border-top: 1px solid #e4ebf2; }
+.interview-status { display: inline-flex; align-items: center; border-radius: 999px; padding: .4rem .75rem; font-size: .9rem; }
+.interview-status--booked { color: #166534; background: #dcfce7; }
+.interview-actions { display: flex; flex-wrap: wrap; align-items: center; gap: .65rem; margin: 1rem 0; }
+.interview-actions form { margin: 0; }
+.interview-actions .btn { cursor: pointer; font-family: inherit; font-size: inherit; }
 .interview-choice { display: flex; align-items: center; justify-content: space-between; gap: 1rem; padding: .55rem 0; }
 .interview-decline { margin-top: 1rem; padding: 1rem; border-radius: 10px; background: #f5f7fa; }
 .interview-decline summary { cursor: pointer; font-weight: 700; color: #315fa5; }
