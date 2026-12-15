@@ -67,7 +67,11 @@
         <p class="assistant-intro">The assistant reads only Busy periods to find times both people can attend. It does not share event titles or details. Finding shared times uses no AI request.</p>
         {% if current_user.role == 'student' %}
           {% if not calendar_connected %}
-            <p>Connect your Google Calendar to let the assistant check your availability. Your access is read-only.</p>
+            {% if assistant_request and assistant_request.status == 'waiting_student' %}
+              <p><strong>The faculty member invited you to schedule an interview.</strong> Connect your Google Calendar to find times that work for both of you. Your access is read-only.</p>
+            {% else %}
+              <p>Connect your Google Calendar to let the assistant check your availability. Your access is read-only.</p>
+            {% endif %}
             <a class="btn btn--primary" href="{{ url_for('calendar_connect', application_id=conversation.application_id) }}">Connect my calendar</a>
           {% else %}
             <form method="post" action="{{ url_for('calendar_disconnect') }}">

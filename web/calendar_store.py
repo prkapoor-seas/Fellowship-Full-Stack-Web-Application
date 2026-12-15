@@ -334,6 +334,11 @@ def save_assistant_request(application_id, user_net_id, plan):
             (application_id,)).fetchone()
         if active:
             return False
+        invitation = (
+            f'I would like to schedule an interview for {conversation["fellowship_name"]}. '
+            'Please open this conversation in Messages and select "Connect my calendar". '
+            'The scheduling assistant will use your Busy times to find options that work for both of us.'
+        )
         conn.execute('''INSERT INTO interview_assistant_requests
             (application_id, faculty_net_id, plan_json, status, error_text,
              processing_started_at, offer_id)
@@ -343,6 +348,20 @@ def save_assistant_request(application_id, user_net_id, plan):
             error_text = NULL, processing_started_at = NULL, offer_id = NULL,
             updated_at = CURRENT_TIMESTAMP''',
             (application_id, conversation['faculty_net_id'], json.dumps(plan)))
+        student_connected = conn.execute('''SELECT 1 FROM user_calendar_connections
+            WHERE user_net_id = ?''', (conversation['student_net_id'],)).fetchone()
+        previous_invitation = conn.execute('''SELECT 1 FROM application_messages
+            WHERE application_id = ? AND sender_net_id = ? AND recipient_net_id = ?
+              AND body = ? LIMIT 1''',
+            (application_id, conversation['faculty_net_id'],
+             conversation['student_net_id'], invitation)).fetchone()
+        if (user_net_id == conversation['faculty_net_id']
+                and not student_connected and not previous_invitation):
+            conn.execute('''INSERT INTO application_messages
+                (application_id, sender_net_id, recipient_net_id, body, email_status)
+                VALUES (?, ?, ?, ?, 'pending')''',
+                (application_id, conversation['faculty_net_id'],
+                 conversation['student_net_id'], invitation))
         conn.commit()
         return True
 

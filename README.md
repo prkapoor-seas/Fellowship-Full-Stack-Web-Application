@@ -196,7 +196,9 @@ preview. If no times remain, the assistant asks for more availability.
 4. Log in as faculty, open **Messages** and an applicant thread, connect Google
    Calendar, then set the interview length, number of options, search window,
    and time zone in **Interview scheduling assistant**. The assistant waits for
-   the student to connect if needed. Once the student connects, it checks both
+   the student to connect if needed and sends an invitation in Messages, with
+   the existing email copy to the student. Repeated preference edits do not
+   resend the invitation. Once the student connects, it checks both
    calendars and sends a proposal automatically. Student access requests only
    FreeBusy and calendar-list read permissions; faculty access also allows event
    creation and cancellation. Existing faculty connections made before the

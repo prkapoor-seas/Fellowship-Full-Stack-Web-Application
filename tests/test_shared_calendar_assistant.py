@@ -46,6 +46,14 @@ def test_student_connects_read_only_and_assistant_proposes_without_ai(
         follow_redirects=True)
     assert b'Waiting for the student to connect' in response.data
     assert calendar_store.offers_for_application(100, 'faculty1') == []
+    invite = database.get_application_conversation(100, 'faculty1')['messages'][-1]
+    assert 'Connect my calendar' in invite['body']
+    assert invite['recipient_net_id'] == 'student1'
+    assert invite['email_status'] == 'pending'
+    client.post('/messages/100/assistant/setup', data={
+        'csrf_token': token, 'duration': '45', 'slot_count': '3',
+        'days_ahead': '7', 'zone_name': 'America/New_York'})
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 1
 
     _login(client, monkeypatch, 'student1', 'student')
     auth = client.get('/calendar/connect?application_id=100')
