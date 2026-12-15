@@ -188,6 +188,10 @@ traffic at 0% until the new release has been checked directly.
 
 ### Migrating an existing Docker Compose installation
 
+This section is only for older installations that still have their own SQLite
+data. The repository no longer ships SQLite database files; new installations
+use PostgreSQL.
+
 Keep your original SQLite files and analytics volume as backups. The migration
 script refuses to overwrite a nonempty PostgreSQL table, copies all web and
 analytics tables, checks each row's contents (including résumé bytes), and
