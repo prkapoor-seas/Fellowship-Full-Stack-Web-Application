@@ -62,13 +62,29 @@ CREATE TABLE IF NOT EXISTS faculty_calendar_connections (
     faculty_net_id TEXT PRIMARY KEY REFERENCES faculty(net_id) ON DELETE CASCADE,
     refresh_token_ciphertext TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS user_calendar_connections (
+    user_net_id TEXT PRIMARY KEY REFERENCES users(net_id) ON DELETE CASCADE,
+    refresh_token_ciphertext TEXT NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('student','faculty'))
+);
+CREATE TABLE IF NOT EXISTS interview_assistant_requests (
+    application_id BIGINT PRIMARY KEY REFERENCES applications(application_id) ON DELETE CASCADE,
+    faculty_net_id TEXT NOT NULL REFERENCES faculty(net_id),
+    plan_json TEXT NOT NULL,
+    status TEXT NOT NULL CHECK (status IN ('waiting_student','processing','offered','needs_attention')),
+    error_text TEXT,
+    processing_started_at BIGINT,
+    offer_id TEXT,
+    updated_at TEXT NOT NULL DEFAULT to_char(now() AT TIME ZONE 'UTC', 'YYYY-MM-DD HH24:MI:SS')
+);
 CREATE TABLE IF NOT EXISTS interview_offers (
     offer_id TEXT PRIMARY KEY,
     application_id BIGINT NOT NULL REFERENCES applications(application_id) ON DELETE CASCADE,
     faculty_net_id TEXT NOT NULL REFERENCES faculty(net_id),
     slots_json TEXT NOT NULL,
     zone_name TEXT NOT NULL,
-    status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered','declined','booking','booked','cancel_pending','cancelled')),
+    status TEXT NOT NULL DEFAULT 'offered' CHECK (status IN ('offered','declined','booking','booked','cancel_pending','cancelled','expired')),
+    expires_at TEXT,
     selected_index INTEGER,
     calendar_event_id TEXT,
     cancel_requested_by TEXT,

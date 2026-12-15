@@ -21,6 +21,8 @@ SCHEDULING_ZONES = ('America/New_York', 'America/Chicago',
 SCOPES = ('https://www.googleapis.com/auth/calendar.events',
           'https://www.googleapis.com/auth/calendar.events.freebusy',
           'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
+STUDENT_SCOPES = ('https://www.googleapis.com/auth/calendar.events.freebusy',
+                  'https://www.googleapis.com/auth/calendar.calendarlist.readonly')
 
 
 class CalendarError(Exception):
@@ -87,7 +89,7 @@ def access_token(encrypted_refresh_token, timeout=15):
         response.raise_for_status()
         return response.json()['access_token']
     except (requests.RequestException, ValueError, KeyError) as exc:
-        raise CalendarError('Calendar access expired. Ask the faculty member to reconnect Google Calendar.') from exc
+        raise CalendarError('Calendar access expired. Reconnect Google Calendar.') from exc
 
 
 def _request(method, path, token, timeout=15, **kwargs):
@@ -361,6 +363,13 @@ def slots_for_student_windows(windows, duration, zone_name, busy, now=None, slot
 def format_slot(slot, zone_name):
     local = datetime.fromisoformat(slot['start']).astimezone(ZoneInfo(zone_name))
     return local.strftime('%a, %b %-d at %-I:%M %p %Z')
+
+
+def format_expiry(expires_at, zone_name):
+    if not expires_at:
+        return ''
+    local = datetime.fromisoformat(expires_at).astimezone(ZoneInfo(zone_name))
+    return local.strftime('%b %-d at %-I:%M %p %Z')
 
 
 def requested_start_date(instruction, today):

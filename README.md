@@ -114,21 +114,31 @@ Workflow changes take effect after they are merged into the default branch.
 
 ## Interview calendar assistant (Docker Compose)
 
-Faculty can connect their own Google Calendar from an application message thread.
-The assistant checks FreeBusy across personal and shared calendars on that Google account
+Faculty and students can each connect Google Calendar from an application message thread.
+The guided assistant checks FreeBusy across both accounts' personal and shared calendars
 (excluding Google's built-in holiday subscriptions, which do not expose FreeBusy),
-spreads the requested number of interview times (up to ten) across the
-selected weekdays (9 AM–5 PM in the chosen time zone), and drafts an editable
-offer. Faculty must approve the offer. The student chooses a slot in the same
+spreads the requested number of interview times across the selected weekdays
+(9 AM–5 PM in the chosen time zone), and sends them on the faculty member's behalf
+after they start a request for that application. The student chooses a slot in the same
 thread; the app rechecks availability and creates a private, busy Google event
 with a student invitation. Rejected applications cannot offer or book times.
 Only one offer can be open at a time. Students can decline all proposed times
 and leave an optional note; faculty see this in Messages and can propose new
-times. After a student books an interview, the assistant stops offering more
+times. Each offer expires after 48 hours or shortly before its last proposed time,
+whichever comes first. Expired offers cannot be booked; either participant can
+request fresh shared times using the faculty member's saved preferences.
+After a student books an interview, the assistant stops offering more
 meetings for that application. New searches use US time zones (Eastern,
 Central, Mountain, or Pacific). Existing booked times still display in their
 original time zone. Decline notifications appear in Messages; they are not
 emailed to faculty.
+Either participant can choose **Reschedule interview**. This cancels the existing
+Google event first, then checks both calendars and proposes new times. If Google
+cannot confirm cancellation, the meeting stays pending and **Retry rescheduling**
+can finish it. A new offer is never sent while the previous meeting remains booked.
+The guided assistant uses structured preferences and no LLM calls, so it does not
+consume Gemini usage. The optional manual scheduling section still offers natural
+language interpretation and an editable faculty preview.
 If Google creates an event but the app does not receive a confirmation, the
 student can resume the booking after one minute; the app checks for the event
 before trying to create it again.
@@ -147,9 +157,9 @@ enter dates manually and the assistant uses a plain invitation template.
 Leaving both dates and the scheduling request blank searches the next seven
 days. A custom first and last day can span at most 14 days; invalid entries
 remain in the form so the faculty member can correct them.
-The faculty assistant presents the scheduling request first, keeps exact dates
+The manual scheduling form presents the scheduling request first, keeps exact dates
 in an expandable section, and shows an editable offer with the interview length
-and available times before anything is sent to the student.
+and available times for faculty review before anything is sent to the student.
 Student replies still do not
 send email to faculty; faculty messages to students use the existing mailer.
 When a student declines with a note naming available dates and hours, faculty
@@ -166,12 +176,12 @@ preview. If no times remain, the assistant asks for more availability.
 1. In Google Cloud, enable the Google Calendar API, configure the OAuth consent
    screen, and create a **Web application** OAuth client. Add
    `http://localhost:8080/calendar/callback` as an authorized redirect URI.
-   If the app is in testing mode, add the faculty Google account as a test user.
+   If the app is in testing mode, add both faculty and student Google accounts as test users.
 2. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, and
    `GOOGLE_OAUTH_REDIRECT_URI` in the gitignored `.env`. Generate a separate
    encryption key with
    `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`
-   and set `CALENDAR_TOKEN_KEY`. Keep this key: changing it requires faculty to
+   and set `CALENDAR_TOKEN_KEY`. Keep this key: changing it requires both users to
    reconnect their calendars. Never commit OAuth credentials or refresh tokens.
 3. Apply the migrations once to an existing Compose database:
 
@@ -179,14 +189,19 @@ preview. If no times remain, the assistant asks for more availability.
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/003_calendar_interviews.sql
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/004_interview_declines.sql
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/005_interview_cancellation.sql
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/006_shared_calendar_assistant.sql
    docker compose up -d --build web
    ```
 
-4. Log in as faculty, open **Messages** and an applicant thread, and click
-   **Connect Google Calendar**. Existing connections made before the
-   calendar-list permission was added must use **Reconnect Google Calendar**
-   once to grant that permission. Students do not need Google accounts
-   connected. Open offers are checked again against live availability when a
+4. Log in as faculty, open **Messages** and an applicant thread, connect Google
+   Calendar, then set the interview length, number of options, search window,
+   and time zone in **Interview scheduling assistant**. The assistant waits for
+   the student to connect if needed. Once the student connects, it checks both
+   calendars and sends a proposal automatically. Student access requests only
+   FreeBusy and calendar-list read permissions; faculty access also allows event
+   creation and cancellation. Existing faculty connections made before the
+   calendar-list permission was added must reconnect once. Open offers are
+   checked again against live availability when a
    student views the conversation and when they book; newly busy choices are
    hidden from the student.
 

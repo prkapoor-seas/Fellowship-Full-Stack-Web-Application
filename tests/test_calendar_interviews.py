@@ -246,7 +246,7 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     monkeypatch.setitem(fellowship.AI_RATE_LIMITS, 'calendar_offer_draft', (1, 3600))
     calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
     availability_checks = []
     monkeypatch.setattr(calendar_agent, 'busy_periods',
                         lambda *args: availability_checks.append(args) or [])
@@ -694,7 +694,7 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
     monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     monkeypatch.setattr(fellowship, 'consume_ai_rate_limit',
                         lambda *args: (_ for _ in ()).throw(AssertionError('AI rate limit used')))
