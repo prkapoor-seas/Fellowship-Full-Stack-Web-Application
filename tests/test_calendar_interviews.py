@@ -246,7 +246,7 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
     monkeypatch.setitem(fellowship.AI_RATE_LIMITS, 'calendar_offer_draft', (1, 3600))
     calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
     availability_checks = []
     monkeypatch.setattr(calendar_agent, 'busy_periods',
                         lambda *args: availability_checks.append(args) or [])
@@ -694,7 +694,7 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
     monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
     monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
-    monkeypatch.setattr(calendar_agent, 'access_token', lambda _: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
     monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     monkeypatch.setattr(fellowship, 'consume_ai_rate_limit',
                         lambda *args: (_ for _ in ()).throw(AssertionError('AI rate limit used')))
@@ -829,8 +829,17 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     assert len(created) == 1
     assert created[0][2] == 'alex@yale.edu'
     assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booked'
+    faculty_notifications = [message for message in
+                             database.get_application_conversation(100, 'faculty1')['messages']
+                             if message['recipient_net_id'] == 'faculty1'
+                             and 'accepted an interview time' in message['body']]
+    assert len(faculty_notifications) == 1
+    assert faculty_notifications[0]['email_status'] == 'skipped'
     assert client.post(f"/messages/100/interviews/{offers[0]['offer_id']}/book", data={
         'csrf_token': student_token, 'slot_index': '0'}).status_code == 404
+    assert len([message for message in
+                database.get_application_conversation(100, 'faculty1')['messages']
+                if 'accepted an interview time' in message['body']]) == 1
 
     with database._message_connection() as conn:
         conn.execute("UPDATE applications SET status = 'rejected' WHERE application_id = 100")
@@ -922,7 +931,7 @@ def test_student_cancels_meeting_and_faculty_can_propose_again(client, tmp_path,
     assert messages[-1]['email_status'] == 'skipped'
     assert client.post(f'/messages/100/interviews/{offer_id}/cancel',
                        data={'csrf_token': token}).status_code == 302
-    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 3
     assert calendar_store.create_offer(100, 'faculty1', [slot], 'America/New_York',
                                        'New interview times')
 
@@ -981,12 +990,12 @@ def test_failed_google_cancellation_stays_blocked_then_retries(client, tmp_path,
     assert calendar_store.scheduling_state(calendar_store.offers_for_application(100, 'student1')) == 'cancel_pending'
     assert calendar_store.create_offer(100, 'faculty1', [slot],
                                        'America/New_York', 'Too soon') is False
-    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 1
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
     monkeypatch.setattr(calendar_agent, 'delete_event', lambda *_: None)
     assert b'Interview cancelled' in client.post(
         f'/messages/100/interviews/{offer_id}/cancel',
         data={'csrf_token': token}, follow_redirects=True).data
-    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 3
 
 
 def test_other_student_cannot_cancel_meeting(client, tmp_path, monkeypatch):
