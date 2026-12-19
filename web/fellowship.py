@@ -1150,9 +1150,14 @@ def preview_interview_offer(application_id):
     slot_count = request.form.get('slot_count', '3')
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
+    note = _latest_student_availability_note(conversation)
+    declined = any(offer['status'] == 'declined' for offer in
+                   calendar_store.offers_for_application(application_id, current_user.net_id))
+    mentions_student_availability = bool(re.search(
+        r'\bstudent(?:.s)? (?:provided |stated |suggested )?availability\b',
+        instruction, re.IGNORECASE))
     analyze_student_note = (request.form.get('analyze_student_note') == '1'
-                            or bool(re.search(r'\bstudent(?:.s)? (?:provided |stated |suggested )?availability\b',
-                                              instruction, re.IGNORECASE)))
+                            or (mentions_student_availability and bool(note) and declined))
     calendar_form = {'start_date': start_date, 'end_date': end_date,
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
@@ -1166,10 +1171,7 @@ def preview_interview_offer(application_id):
         if not analyze_student_note and bool(start_date) != bool(end_date):
             raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
         if analyze_student_note:
-            note = _latest_student_availability_note(conversation)
-            if not note or not any(
-                    offer['status'] == 'declined' for offer in
-                    calendar_store.offers_for_application(application_id, current_user.net_id)):
+            if not note or not declined:
                 raise calendar_agent.CalendarError('No student availability note is ready to analyze.')
             if not os.environ.get('GEMINI_API_KEY'):
                 raise calendar_agent.CalendarError('AI availability analysis is unavailable.')

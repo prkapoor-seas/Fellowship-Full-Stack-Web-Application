@@ -297,6 +297,44 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     assert ai_calls == ['plan', 'draft']
 
 
+def test_natural_request_without_declined_note_uses_calendar_search(client, tmp_path, monkeypatch):
+    path = tmp_path / 'natural-interviews.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    last = first + timedelta(days=6)
+    monkeypatch.setattr(calendar_agent, 'interpret_request',
+                        lambda *args: (first.isoformat(), last.isoformat(), 30, 5))
+    monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Draft offer')
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    page = client.get('/messages/100').data
+    assert page.index(b'Describe interview times') < page.index(b'Interview scheduling assistant')
+    response = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'duration': '30',
+        'zone_name': 'America/New_York',
+        'instruction': (f'Schedule based on student provided availability; '
+                        f'I am not available on {first.day}th'),
+    })
+    assert response.status_code == 200
+    assert b'No student availability note is ready' not in response.data
+    with client.session_transaction() as session:
+        preview = session['interview_preview']
+    assert preview['slots']
+    eastern = calendar_agent.ZoneInfo('America/New_York')
+    assert all(datetime.fromisoformat(slot['start']).astimezone(eastern).date() != first
+               for slot in preview['slots'])
+
+
 def test_messages_load_with_preview_saved_before_slot_counts(client, tmp_path, monkeypatch):
     path = tmp_path / 'legacy-preview.sqlite'
     _create_database(path)

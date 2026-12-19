@@ -76,6 +76,136 @@
         <button class="btn btn--primary" type="submit">Send message</button>
       </form>
       {% endif %}
+      {% if current_user.role == 'faculty' and conversation.status != 'rejected' %}
+      <details class="assistant-manual assistant-advanced" open>
+        <summary>Describe interview times</summary>
+      <section class="interview-panel schedule-assistant" aria-label="Schedule an interview">
+        <div class="assistant-heading">
+          <div>
+            <span class="assistant-eyebrow">Interview planning</span>
+            <h2>Find interview times</h2>
+          </div>
+          {% if calendar_connected %}<span class="assistant-connected">Google Calendar connected</span>{% endif %}
+        </div>
+        {% if calendar_scheduling_state == 'booked' %}
+          <p>An interview is booked. No further interview offers can be sent for this application.</p>
+        {% elif calendar_scheduling_state == 'cancel_pending' %}
+          <p>Cancellation is pending in Google Calendar. Retry it above before proposing new times.</p>
+        {% elif calendar_scheduling_state == 'booking' %}
+          <p>The student is confirming an interview. New times can be proposed only if that booking does not complete.</p>
+        {% elif calendar_scheduling_state == 'offered' %}
+          <p>Waiting for the student to choose a time or decline the current offer. You can propose new times after they decline.</p>
+        {% elif not calendar_configured %}
+          <p>Google Calendar is not configured for this Docker deployment yet.</p>
+        {% elif not calendar_connected %}
+          {% if calendar_reconnect_required %}
+          <p>Your saved Google Calendar connection cannot be read with the current encryption key. Reconnect it to find interview times.</p>
+          {% else %}
+          <p>Connect your Google Calendar to suggest times that are actually available.</p>
+          {% endif %}
+          <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Connect Google Calendar</a>
+        {% else %}
+          <p class="assistant-intro">Describe when you would like to interview. I’ll interpret the request, check availability in your connected Google Calendar, and prepare times and a message for your review.</p>
+          <ol class="assistant-steps" aria-label="Scheduling steps">
+            <li><span>1</span> Describe</li>
+            <li><span>2</span> Review times</li>
+            <li><span>3</span> Send offer</li>
+          </ol>
+          <div class="assistant-connection-actions">
+            <a href="{{ url_for('calendar_connect') }}">Reconnect Google Calendar</a>
+            <form method="post" action="{{ url_for('calendar_disconnect') }}" class="calendar-disconnect">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <button type="submit" class="message-delete">Disconnect Google Calendar</button>
+            </form>
+          </div>
+          <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            {% if student_availability_note %}
+            <div class="assistant-student-note">
+              <strong>Student suggested these times</strong>
+              <p>{{ student_availability_note }}</p>
+              {% if not calendar_ai_available %}<p>AI analysis needs a Gemini API key. You can still ask the student for exact times.</p>{% endif %}
+            </div>
+            {% endif %}
+            {% if calendar_ai_available %}
+            <div class="assistant-prompt">
+              <label for="interview-instruction">What interview times should I find?</label>
+              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week for a 30-minute interview">{{ calendar_form.get('instruction', '') }}</textarea>
+              <p>“Next week” searches from today through seven days from today. Add “starting December 15” to skip earlier days. Leave this blank to search the next seven days.</p>
+            </div>
+            {% else %}
+            <p class="assistant-no-ai">AI scheduling requests need a Gemini API key. You can still search your Google Calendar by date.</p>
+            {% endif %}
+            <div class="assistant-controls">
+              <label>Interview length
+                <select name="duration">
+                  {% for minutes in (15, 30, 45, 60) %}<option value="{{ minutes }}" {% if calendar_form.get('duration', '30')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}
+                </select>
+              </label>
+              <label>Number of times
+                <select name="slot_count">
+                  {% for count in range(1, 11) %}<option value="{{ count }}" {% if calendar_form.get('slot_count', '3')|string == count|string %}selected{% endif %}>{{ count }}</option>{% endfor %}
+                </select>
+              </label>
+              <label>Time zone
+                <select id="interview-zone" name="zone_name" data-previous="{{ calendar_form.get('zone_name', '') }}">
+                  <option value="America/New_York" {% if calendar_form.get('zone_name', 'America/New_York') == 'America/New_York' %}selected{% endif %}>Eastern</option>
+                  <option value="America/Chicago" {% if calendar_form.get('zone_name') == 'America/Chicago' %}selected{% endif %}>Central</option>
+                  <option value="America/Denver" {% if calendar_form.get('zone_name') == 'America/Denver' %}selected{% endif %}>Mountain</option>
+                  <option value="America/Los_Angeles" {% if calendar_form.get('zone_name') == 'America/Los_Angeles' %}selected{% endif %}>Pacific</option>
+                </select>
+              </label>
+            </div>
+            <p class="assistant-zone-note">Suggested times use this time zone, which may differ from the time zone shown in Google Calendar.</p>
+            <details class="assistant-manual" {% if calendar_form.get('start_date') or calendar_form.get('end_date') or not calendar_ai_available %}open{% endif %}>
+              <summary>Choose exact dates instead</summary>
+              <p>Set both dates within a 14-day range. Exact dates take priority over the request above.</p>
+              <div class="assistant-date-fields">
+                <label>First day <input type="date" name="start_date" value="{{ calendar_form.get('start_date', '') }}" /></label>
+                <label>Last day <input type="date" name="end_date" value="{{ calendar_form.get('end_date', '') }}" /></label>
+              </div>
+            </details>
+            {% if student_availability_note and calendar_ai_available %}
+            <button type="submit" class="btn btn--primary assistant-find">Find available times</button>
+            <button type="submit" name="analyze_student_note" value="1" class="btn btn--secondary assistant-find">Analyze student availability</button>
+            {% else %}
+            <button type="submit" class="btn btn--primary assistant-find">Find available times</button>
+            {% endif %}
+          </form>
+          {% if calendar_preview %}
+          <div class="interview-preview" id="interview-preview" role="status">
+            <span class="assistant-eyebrow">Availability checked</span>
+            <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
+            {% if calendar_preview.slots|length < calendar_preview.get('slot_count', calendar_preview.slots|length) %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. {% if calendar_preview.get('availability_windows') %}Ask the student for more availability.{% else %}Choose more dates to find additional times.{% endif %}</p>{% endif %}
+            <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
+            {% if calendar_preview.get('availability_windows') %}
+            <h4>Interpreted student availability</h4>
+            <ul>
+              {% for window in calendar_preview.availability_windows %}
+              <li>{{ window.date }} · {{ window.start_time }}–{{ window.end_time }} ({{ calendar_preview.zone_name }})</li>
+              {% endfor %}
+            </ul>
+            <p>Review these AI-interpreted hours before sending. Suggested times are checked against your connected calendars.</p>
+            {% endif %}
+            <p>These times are visible to you now. Click Find available times again after changing your calendar. The student can choose a time after you send the offer; no calendar event is created until then.</p>
+            <h4>Proposed times</h4>
+            <ul class="interview-preview-slots">
+              {% for slot in calendar_preview.slots %}
+              <li class="interview-preview-slot">{{ format_calendar_slot(slot, calendar_preview.zone_name) }}</li>
+              {% endfor %}
+            </ul>
+            <form method="post" action="{{ url_for('send_interview_offer', application_id=conversation.application_id) }}">
+              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <label for="interview-draft">Message to student</label>
+              <textarea id="interview-draft" name="body" rows="8" maxlength="5000" required>{{ calendar_preview.draft }}</textarea>
+              <button type="submit" class="btn btn--primary">Send interview offer</button>
+            </form>
+          </div>
+          {% endif %}
+        {% endif %}
+      </section>
+      </details>
+      {% endif %}
       {% if conversation.status != 'rejected' %}
       <details class="interview-panel guided-assistant" id="guided-scheduling">
         <summary>Interview scheduling assistant</summary>
@@ -251,136 +381,6 @@
         </div>
         {% endfor %}
       </section>
-      {% endif %}
-      {% if current_user.role == 'faculty' and conversation.status != 'rejected' %}
-      <details class="assistant-manual assistant-advanced">
-        <summary>Manual scheduling and natural language search</summary>
-      <section class="interview-panel schedule-assistant" aria-label="Schedule an interview">
-        <div class="assistant-heading">
-          <div>
-            <span class="assistant-eyebrow">Interview planning</span>
-            <h2>Manual scheduling</h2>
-          </div>
-          {% if calendar_connected %}<span class="assistant-connected">Google Calendar connected</span>{% endif %}
-        </div>
-        {% if calendar_scheduling_state == 'booked' %}
-          <p>An interview is booked. No further interview offers can be sent for this application.</p>
-        {% elif calendar_scheduling_state == 'cancel_pending' %}
-          <p>Cancellation is pending in Google Calendar. Retry it above before proposing new times.</p>
-        {% elif calendar_scheduling_state == 'booking' %}
-          <p>The student is confirming an interview. New times can be proposed only if that booking does not complete.</p>
-        {% elif calendar_scheduling_state == 'offered' %}
-          <p>Waiting for the student to choose a time or decline the current offer. You can propose new times after they decline.</p>
-        {% elif not calendar_configured %}
-          <p>Google Calendar is not configured for this Docker deployment yet.</p>
-        {% elif not calendar_connected %}
-          {% if calendar_reconnect_required %}
-          <p>Your saved Google Calendar connection cannot be read with the current encryption key. Reconnect it to find interview times.</p>
-          {% else %}
-          <p>Connect your Google Calendar to suggest times that are actually available.</p>
-          {% endif %}
-          <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Connect Google Calendar</a>
-        {% else %}
-          <p class="assistant-intro">Describe when you would like to interview. I’ll interpret the request, check availability in your connected Google Calendar, and prepare times and a message for your review.</p>
-          <ol class="assistant-steps" aria-label="Scheduling steps">
-            <li><span>1</span> Describe</li>
-            <li><span>2</span> Review times</li>
-            <li><span>3</span> Send offer</li>
-          </ol>
-          <div class="assistant-connection-actions">
-            <a href="{{ url_for('calendar_connect') }}">Reconnect Google Calendar</a>
-            <form method="post" action="{{ url_for('calendar_disconnect') }}" class="calendar-disconnect">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <button type="submit" class="message-delete">Disconnect Google Calendar</button>
-            </form>
-          </div>
-          <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}">
-            <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-            {% if student_availability_note %}
-            <div class="assistant-student-note">
-              <strong>Student suggested these times</strong>
-              <p>{{ student_availability_note }}</p>
-              {% if not calendar_ai_available %}<p>AI analysis needs a Gemini API key. You can still ask the student for exact times.</p>{% endif %}
-            </div>
-            {% endif %}
-            {% if calendar_ai_available %}
-            <div class="assistant-prompt">
-              <label for="interview-instruction">What interview times should I find?</label>
-              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week for a 30-minute interview">{{ calendar_form.get('instruction', '') }}</textarea>
-              <p>“Next week” searches from today through seven days from today. Add “starting December 15” to skip earlier days. Leave this blank to search the next seven days.</p>
-            </div>
-            {% else %}
-            <p class="assistant-no-ai">AI scheduling requests need a Gemini API key. You can still search your Google Calendar by date.</p>
-            {% endif %}
-            <div class="assistant-controls">
-              <label>Interview length
-                <select name="duration">
-                  {% for minutes in (15, 30, 45, 60) %}<option value="{{ minutes }}" {% if calendar_form.get('duration', '30')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}
-                </select>
-              </label>
-              <label>Number of times
-                <select name="slot_count">
-                  {% for count in range(1, 11) %}<option value="{{ count }}" {% if calendar_form.get('slot_count', '3')|string == count|string %}selected{% endif %}>{{ count }}</option>{% endfor %}
-                </select>
-              </label>
-              <label>Time zone
-                <select id="interview-zone" name="zone_name" data-previous="{{ calendar_form.get('zone_name', '') }}">
-                  <option value="America/New_York" {% if calendar_form.get('zone_name', 'America/New_York') == 'America/New_York' %}selected{% endif %}>Eastern</option>
-                  <option value="America/Chicago" {% if calendar_form.get('zone_name') == 'America/Chicago' %}selected{% endif %}>Central</option>
-                  <option value="America/Denver" {% if calendar_form.get('zone_name') == 'America/Denver' %}selected{% endif %}>Mountain</option>
-                  <option value="America/Los_Angeles" {% if calendar_form.get('zone_name') == 'America/Los_Angeles' %}selected{% endif %}>Pacific</option>
-                </select>
-              </label>
-            </div>
-            <p class="assistant-zone-note">Suggested times use this time zone, which may differ from the time zone shown in Google Calendar.</p>
-            <details class="assistant-manual" {% if calendar_form.get('start_date') or calendar_form.get('end_date') or not calendar_ai_available %}open{% endif %}>
-              <summary>Choose exact dates instead</summary>
-              <p>Set both dates within a 14-day range. Exact dates take priority over the request above.</p>
-              <div class="assistant-date-fields">
-                <label>First day <input type="date" name="start_date" value="{{ calendar_form.get('start_date', '') }}" /></label>
-                <label>Last day <input type="date" name="end_date" value="{{ calendar_form.get('end_date', '') }}" /></label>
-              </div>
-            </details>
-            {% if student_availability_note and calendar_ai_available %}
-            <button type="submit" name="analyze_student_note" value="1" class="btn btn--primary assistant-find">Analyze student availability</button>
-            <button type="submit" class="btn btn--secondary assistant-find">Find other available times</button>
-            {% else %}
-            <button type="submit" class="btn btn--primary assistant-find">Find available times</button>
-            {% endif %}
-          </form>
-          {% if calendar_preview %}
-          <div class="interview-preview" id="interview-preview" role="status">
-            <span class="assistant-eyebrow">Availability checked</span>
-            <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
-            {% if calendar_preview.slots|length < calendar_preview.get('slot_count', calendar_preview.slots|length) %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. {% if calendar_preview.get('availability_windows') %}Ask the student for more availability.{% else %}Choose more dates to find additional times.{% endif %}</p>{% endif %}
-            <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
-            {% if calendar_preview.get('availability_windows') %}
-            <h4>Interpreted student availability</h4>
-            <ul>
-              {% for window in calendar_preview.availability_windows %}
-              <li>{{ window.date }} · {{ window.start_time }}–{{ window.end_time }} ({{ calendar_preview.zone_name }})</li>
-              {% endfor %}
-            </ul>
-            <p>Review these AI-interpreted hours before sending. Suggested times are checked against your connected calendars.</p>
-            {% endif %}
-            <p>These times are visible to you now. Click Find available times again after changing your calendar. The student can choose a time after you send the offer; no calendar event is created until then.</p>
-            <h4>Proposed times</h4>
-            <ul class="interview-preview-slots">
-              {% for slot in calendar_preview.slots %}
-              <li class="interview-preview-slot">{{ format_calendar_slot(slot, calendar_preview.zone_name) }}</li>
-              {% endfor %}
-            </ul>
-            <form method="post" action="{{ url_for('send_interview_offer', application_id=conversation.application_id) }}">
-              <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-              <label for="interview-draft">Message to student</label>
-              <textarea id="interview-draft" name="body" rows="8" maxlength="5000" required>{{ calendar_preview.draft }}</textarea>
-              <button type="submit" class="btn btn--primary">Send interview offer</button>
-            </form>
-          </div>
-          {% endif %}
-        {% endif %}
-      </section>
-      </details>
       {% endif %}
     </main>
     <script defer src="{{ url_for('static', filename='message_assistant.js') }}"></script>
