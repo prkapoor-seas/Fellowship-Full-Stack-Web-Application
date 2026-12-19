@@ -41,7 +41,7 @@
             </form>
             {% endif %}
             <form method="post" action="{{ url_for('delete_message', application_id=conversation.application_id, message_id=message.message_id) }}"
-                  onsubmit="return confirm('Delete this message from the conversation? Any email already sent cannot be recalled.');">
+                  onsubmit="return confirm('Delete this message from the conversation? {% if message.email_status != 'skipped' %}Any email already sent cannot be recalled.{% endif %}');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <button type="submit" class="message-delete">Delete</button>
             </form>
@@ -52,10 +52,35 @@
         <p class="no-results">No messages yet. Start the conversation below.</p>
         {% endfor %}
       </div>
+      {% if conversation.status == 'rejected' %}
+      <p class="message-closed" role="status">This application was rejected. The conversation is closed and neither person can send more messages.</p>
+      {% else %}
+      <form method="post" action="{{ url_for('application_messages', application_id=conversation.application_id) }}" class="message-compose">
+        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <details id="reply-assistant" data-url="{{ url_for('suggest_message_reply', application_id=conversation.application_id) }}">
+          <summary>Help me reply</summary>
+          <p>Gemini uses recent messages and your draft. Review the reply before sending it.</p>
+          <label for="reply-request">What would you like to say or change?</label>
+          <input id="reply-request" maxlength="500" placeholder="e.g. Thank them and schedule a 45-minute interview" />
+          <button type="button" class="btn btn--ghost" id="generate-reply">Draft reply</button>
+          <p id="reply-feedback" role="status"></p>
+          <div id="reply-preview" hidden>
+            <label for="reply-suggestion">Private draft</label>
+            <textarea id="reply-suggestion" maxlength="5000" rows="4"></textarea>
+            <button type="button" class="btn btn--secondary" id="use-reply">Use draft</button>
+          </div>
+        </details>
+        <label for="message-body">New message</label>
+        <textarea id="message-body" name="body" required maxlength="5000" rows="5" placeholder="Write your message to {{ conversation.faculty_name if current_user.net_id == conversation.student_net_id else conversation.student_name }}"></textarea>
+        <p>{% if current_user.role == 'student' %}Your message will appear in the faculty inbox.{% else %}Your message will appear in the student's inbox.{% endif %}</p>
+        <button class="btn btn--primary" type="submit">Send message</button>
+      </form>
+      {% endif %}
       {% if conversation.status != 'rejected' %}
-      <section class="interview-panel guided-assistant" aria-label="Guided interview scheduling">
+      <details class="interview-panel guided-assistant" id="guided-scheduling">
+        <summary>Interview scheduling assistant</summary>
+        <p class="requested-duration" role="status"></p>
         <div class="assistant-heading">
-          <div><span class="assistant-eyebrow">Shared availability</span><h2>Interview scheduling assistant</h2></div>
           {% if calendar_connected %}<span class="assistant-connected">Your calendar is connected</span>{% endif %}
         </div>
         <ol class="assistant-steps" aria-label="Scheduling steps">
@@ -122,10 +147,11 @@
           {% else %}<p>The current interview is {{ calendar_scheduling_state|replace('_',' ') }}. Use the options below to continue.</p>{% endif %}
           <p>Student calendar: {{ 'connected' if student_calendar_connected else 'not connected' }}.</p>
         {% endif %}
-      </section>
+      </details>
       {% endif %}
       {% if interview_offers %}
-      <section class="interview-panel" aria-label="Interview offers">
+      <section id="interview-offers" tabindex="-1" class="interview-panel" aria-label="Interview offers">
+        <p class="requested-duration" role="status"></p>
         <h2>Interview times</h2>
         {% if calendar_sync_error %}<p role="alert">{{ calendar_sync_error }}</p>{% endif %}
         {% if calendar_availability_error and current_user.role == 'student' %}
@@ -356,18 +382,8 @@
       </section>
       </details>
       {% endif %}
-      {% if conversation.status == 'rejected' %}
-      <p class="message-closed" role="status">This application was rejected. The conversation is closed and neither person can send more messages.</p>
-      {% else %}
-      <form method="post" action="{{ url_for('application_messages', application_id=conversation.application_id) }}" class="message-compose">
-        <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
-        <label for="message-body">New message</label>
-        <textarea id="message-body" name="body" required maxlength="5000" rows="5" placeholder="Write your message to {{ conversation.faculty_name if current_user.net_id == conversation.student_net_id else conversation.student_name }}"></textarea>
-        <p>{% if current_user.role == 'student' %}Your message will appear in the faculty inbox.{% else %}Your message will appear in the student's inbox and an email copy will be sent when email is configured.{% endif %}</p>
-        <button class="btn btn--primary" type="submit">Send message</button>
-      </form>
-      {% endif %}
     </main>
+    <script defer src="{{ url_for('static', filename='message_assistant.js') }}"></script>
     {% if calendar_preview %}
     <script>
       window.addEventListener('load', function () {

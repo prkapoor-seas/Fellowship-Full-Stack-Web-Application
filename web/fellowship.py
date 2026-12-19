@@ -51,6 +51,7 @@ import requests
 import calendar_agent
 import calendar_store
 import calendar_assistant
+import message_assistant
 from bs4 import BeautifulSoup
 from resume_insights_chain import (
     AI_PROMPT_VERSION,
@@ -82,6 +83,7 @@ AI_RATE_LIMITS = {
     'faculty_insights': (10, 60),
     'student_recommendations': (3, 60 * 60),
     'fellowship_description': (10, 60 * 60),
+    'message_reply': (15, 60 * 60),
     'calendar_offer_draft': (15, 60 * 60),
 }
 
@@ -749,9 +751,53 @@ def application_messages(application_id):
         elif current_user.net_id == conversation['student_net_id']:
             flash('Message sent to the faculty inbox.', 'success')
         else:
-            flash('Message sent. The email copy to the student is queued.', 'success')
+            flash('Message sent to the student inbox.', 'success')
         return redirect(url_for('application_messages', application_id=application_id))
     return _render_application_messages(conversation)
+
+
+@app.post('/messages/<int:application_id>/assistant/suggest')
+@role_required('student', 'faculty')
+def suggest_message_reply(application_id):
+    if not _valid_message_csrf():
+        return jsonify(error='Refresh the conversation and try again.'), 400
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    if conversation is None:
+        return jsonify(error='Conversation not found.'), 404
+    if conversation['status'] == 'rejected':
+        return jsonify(error='This conversation is closed.'), 409
+
+    instruction = request.form.get('instruction', '').strip()
+    draft = request.form.get('draft', '').strip()
+    if not instruction or len(instruction) > 500 or len(draft) > 5000:
+        return jsonify(error='Use up to 500 characters for your request and 5000 for the draft.'), 400
+
+    offers = calendar_store.offers_for_application(application_id, current_user.net_id)
+    state = calendar_store.scheduling_state(offers)
+    context = {
+        'role': current_user.role, 'fellowship': conversation['fellowship_name'],
+        'application_status': conversation['status'], 'interview_status': state,
+        'thread': [{'from': 'me' if m['sender_net_id'] == current_user.net_id else 'other participant',
+                    'text': m['body'][:1200]} for m in conversation['messages'][-8:]],
+        'current_draft': draft, 'instruction': instruction,
+    }
+    key = _ai_cache_key('message_reply_v1', b'', {
+        'user': current_user.net_id, 'application': application_id, 'context': context})
+    result = get_cached_ai_result(key)
+    if result is None:
+        if not os.environ.get('GEMINI_API_KEY'):
+            return jsonify(error='AI drafting is unavailable. You can still write your reply below.'), 503
+        allowed, retry = consume_ai_rate_limit(current_user.net_id, 'message_reply',
+                                              *AI_RATE_LIMITS['message_reply'])
+        if not allowed:
+            return jsonify(error=f'Draft limit reached. Try again in {(retry + 59) // 60} minutes.'), 429
+        try:
+            result = message_assistant.suggest_reply(context)
+        except Exception as exc:
+            app.logger.warning('Message drafting failed (%s)', type(exc).__name__)
+            return jsonify(error='Could not generate a draft. Try again or write your own reply.'), 503
+        cache_ai_result(key, 'message_reply', current_user.net_id, result)
+    return jsonify(**result, scheduling_target='interview-offers' if state != 'ready' else 'guided-scheduling')
 
 
 def _sync_calendar_meeting(conversation, offers):
