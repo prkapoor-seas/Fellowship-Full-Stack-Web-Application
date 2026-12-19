@@ -25,6 +25,22 @@ def test_assistant_spreads_free_slots_and_avoids_busy_time():
     assert datetime.fromisoformat(slots[0]['start']) >= busy[0][1]
 
 
+def test_faculty_unavailable_dates_are_excluded_from_slots():
+    instruction = ('Schedule based on student provided availability noting '
+                   'I am not available on 22nd, 24th and 25th')
+    excluded = calendar_agent.excluded_days_in_request(
+        instruction, '2026-12-21', '2026-12-28')
+    assert excluded == {'2026-12-22', '2026-12-24', '2026-12-25'}
+    slots = calendar_agent.slots_for_window(
+        '2026-12-21', '2026-12-28', 30, 'America/New_York', [],
+        now=datetime(2026, 12, 20, tzinfo=timezone.utc), slot_count=10,
+        excluded_dates=excluded)
+    local_days = {datetime.fromisoformat(slot['start']).astimezone(
+        calendar_agent.ZoneInfo('America/New_York')).date().isoformat() for slot in slots}
+    assert not local_days & excluded
+    assert local_days
+
+
 def test_ai_request_produces_validated_search_window(monkeypatch):
     first = date.today() + timedelta(days=1)
     while first.weekday() >= 5:
@@ -469,6 +485,18 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
     assert analysis[0][0] == note
     with closing(database.connect(str(path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM ai_rate_events WHERE operation = 'calendar_offer_draft'").fetchone()[0] == 1
+
+    natural_request = client.post('/messages/100/interviews/preview', data={
+        **form, 'analyze_student_note': '0',
+        'instruction': (f'Schedule based on student provided availability noting '
+                        f'I am not available on {days[0].day}th'),
+    })
+    assert natural_request.status_code == 200
+    with client.session_transaction() as session:
+        preview = session['interview_preview']
+    assert all(datetime.fromisoformat(slot['start']).astimezone(eastern).date() != days[0]
+               for slot in preview['slots'])
+    assert len(analysis) == 1  # Natural request reuses the student-note analysis.
 
 
 def test_booked_interview_blocks_follow_up_offers_and_ist(client, tmp_path, monkeypatch):

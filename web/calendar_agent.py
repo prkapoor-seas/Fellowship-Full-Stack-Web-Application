@@ -183,7 +183,25 @@ def validate_slot_count(slot_count):
     return count
 
 
-def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None, slot_count=3):
+def excluded_days_in_request(instruction, start_date, end_date):
+    """Honor explicit unavailable day numbers inside the selected search window."""
+    first, last = date.fromisoformat(start_date), date.fromisoformat(end_date)
+    excluded = set()
+    for match in re.finditer(
+            r'\b(?:not available|unavailable|cannot meet|can.t meet|busy|avoid|skip|excluding)\b'
+            r'([^.;\n]*)', instruction, re.IGNORECASE):
+        days = {int(value) for value in re.findall(
+            r'\b([12]?\d|3[01])(?:st|nd|rd|th)?\b', match.group(1), re.IGNORECASE)}
+        day = first
+        while day <= last:
+            if day.day in days:
+                excluded.add(day.isoformat())
+            day += timedelta(days=1)
+    return excluded
+
+
+def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None,
+                     slot_count=3, excluded_dates=()):
     slot_count = validate_slot_count(slot_count)
     try:
         first, last = date.fromisoformat(start_date), date.fromisoformat(end_date)
@@ -204,7 +222,7 @@ def slots_for_window(start_date, end_date, duration, zone_name, busy, now=None, 
     day = first
     while day <= last:
         choices = []
-        if day.weekday() < 5:
+        if day.weekday() < 5 and day.isoformat() not in excluded_dates:
             local = datetime.combine(day, time(9), zone)
             close = datetime.combine(day, time(17), zone)
             while local + timedelta(minutes=duration) <= close:
@@ -320,7 +338,8 @@ def analyze_student_availability(note, default_zone):
         raise CalendarError('AI availability analysis is unavailable. Try again later.') from exc
 
 
-def slots_for_student_windows(windows, duration, zone_name, busy, now=None, slot_count=3):
+def slots_for_student_windows(windows, duration, zone_name, busy, now=None,
+                              slot_count=3, excluded_dates=()):
     slot_count = validate_slot_count(slot_count)
     try:
         duration = int(duration)
@@ -334,7 +353,7 @@ def slots_for_student_windows(windows, duration, zone_name, busy, now=None, slot
     by_day = {}
     for window in windows:
         day = date.fromisoformat(window['date'])
-        if day.weekday() >= 5:
+        if day.weekday() >= 5 or day.isoformat() in excluded_dates:
             continue
         opening = max(time.fromisoformat(window['start_time']), time(9))
         closing = min(time.fromisoformat(window['end_time']), time(17))

@@ -7,6 +7,7 @@ import uuid
 import json
 import hashlib
 import random
+import re
 import secrets
 import hmac
 import logging
@@ -1149,7 +1150,9 @@ def preview_interview_offer(application_id):
     slot_count = request.form.get('slot_count', '3')
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
-    analyze_student_note = request.form.get('analyze_student_note') == '1'
+    analyze_student_note = (request.form.get('analyze_student_note') == '1'
+                            or bool(re.search(r'\bstudent(?:.s)? (?:provided |stated |suggested )?availability\b',
+                                              instruction, re.IGNORECASE)))
     calendar_form = {'start_date': start_date, 'end_date': end_date,
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
@@ -1246,15 +1249,18 @@ def preview_interview_offer(application_id):
                 raise calendar_agent.CalendarError('Choose a valid time zone.') from exc
             start_date = first.isoformat()
             end_date = (first + timedelta(days=6)).isoformat()
+        excluded_dates = calendar_agent.excluded_days_in_request(
+            instruction, start_date, end_date)
         # Validate the window before making an external request.
         if availability_windows is not None:
             if not calendar_agent.slots_for_student_windows(
-                    availability_windows, duration, zone_name, [], slot_count=slot_count):
+                    availability_windows, duration, zone_name, [], slot_count=slot_count,
+                    excluded_dates=excluded_dates):
                 raise calendar_agent.CalendarError(
                     'No interview times match the student’s stated hours and working days.')
         else:
             calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [],
-                                            slot_count=slot_count)
+                                            slot_count=slot_count, excluded_dates=excluded_dates)
         zone = ZoneInfo(zone_name)
         begin = datetime.combine(date.fromisoformat(start_date), time.min, zone).astimezone(timezone.utc)
         end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
@@ -1262,10 +1268,12 @@ def preview_interview_offer(application_id):
             current_user.net_id, conversation['student_net_id'], begin, end)
         if availability_windows is not None:
             slots = calendar_agent.slots_for_student_windows(
-                availability_windows, duration, zone_name, busy, slot_count=slot_count)
+                availability_windows, duration, zone_name, busy, slot_count=slot_count,
+                excluded_dates=excluded_dates)
         else:
             slots = calendar_agent.slots_for_window(
-                start_date, end_date, duration, zone_name, busy, slot_count=slot_count)
+                start_date, end_date, duration, zone_name, busy, slot_count=slot_count,
+                excluded_dates=excluded_dates)
         if not slots:
             raise calendar_agent.CalendarError(
                 'No free interview times match the student’s availability.'
