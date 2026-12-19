@@ -335,6 +335,42 @@ def test_natural_request_without_declined_note_uses_calendar_search(client, tmp_
                for slot in preview['slots'])
 
 
+def test_natural_request_uses_student_availability_from_message(client, tmp_path, monkeypatch):
+    path = tmp_path / 'student-message-availability.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    note = f'I am available {first:%B} {first.day} from noon to 5 pm.'
+    database.create_application_message(100, 'student1', note)
+    analysis = []
+    windows = [{'date': first.isoformat(), 'start_time': '12:00', 'end_time': '17:00'}]
+    monkeypatch.setattr(calendar_agent, 'analyze_student_availability',
+                        lambda text, zone: analysis.append(text) or (zone, windows))
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    assert note.encode() in client.get('/messages/100').data
+    response = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'duration': '30',
+        'zone_name': 'America/New_York',
+        'instruction': 'Find interview slots based on student provided availability',
+    })
+    assert response.status_code == 200
+    assert analysis == [note]
+    with client.session_transaction() as session:
+        preview = session['interview_preview']
+    assert preview['availability_windows'] == windows
+    assert preview['slots']
+
+
 def test_messages_load_with_preview_saved_before_slot_counts(client, tmp_path, monkeypatch):
     path = tmp_path / 'legacy-preview.sqlite'
     _create_database(path)

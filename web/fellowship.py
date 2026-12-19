@@ -713,10 +713,25 @@ def _valid_message_csrf():
 
 def _latest_student_availability_note(conversation):
     prefix = 'Interview times declined. Please propose new times.'
-    for message in reversed(conversation['messages']):
-        if (message['sender_net_id'] == conversation['student_net_id']
-                and message['body'].startswith(prefix)):
-            return message['body'].partition('Note from student: ')[2].strip()
+    for message in reversed(conversation['messages'][-12:]):
+        if message['sender_net_id'] != conversation['student_net_id']:
+            continue
+        body = message['body'].strip()
+        if body.startswith(prefix):
+            note = body.partition('Note from student: ')[2].strip()
+            if note:
+                return note
+        elif (re.search(r'\b(?:available|free|can (?:do|meet)|could (?:do|meet)|'
+                        r'works? for me|after|post|from|between)\b', body, re.IGNORECASE)
+              and re.search(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|'
+                            r'\d{1,2}(?:st|nd|rd|th)|'
+                            r'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|'
+                            r'jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|'
+                            r'oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|'
+                            r'mon(?:day)?|tues(?:day)?|wednes(?:day)?|'
+                            r'thurs(?:day)?|fri(?:day)?|satur(?:day)?|sun(?:day)?)\b',
+                            body, re.IGNORECASE)):
+            return body
     return ''
 
 
@@ -926,9 +941,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            calendar_scheduling_state=scheduling_state,
                            student_availability_note=(
                                _latest_student_availability_note(conversation)
-                               if scheduling_state == 'ready' and any(
-                                   offer['status'] == 'declined' for offer in offers or [])
-                               else ''),
+                               if scheduling_state == 'ready' else ''),
                            calendar_form=calendar_form or {},
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
@@ -1151,13 +1164,11 @@ def preview_interview_offer(application_id):
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
     note = _latest_student_availability_note(conversation)
-    declined = any(offer['status'] == 'declined' for offer in
-                   calendar_store.offers_for_application(application_id, current_user.net_id))
     mentions_student_availability = bool(re.search(
         r'\bstudent(?:.s)? (?:provided |stated |suggested )?availability\b',
         instruction, re.IGNORECASE))
     analyze_student_note = (request.form.get('analyze_student_note') == '1'
-                            or (mentions_student_availability and bool(note) and declined))
+                            or (mentions_student_availability and bool(note)))
     calendar_form = {'start_date': start_date, 'end_date': end_date,
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
@@ -1171,8 +1182,8 @@ def preview_interview_offer(application_id):
         if not analyze_student_note and bool(start_date) != bool(end_date):
             raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
         if analyze_student_note:
-            if not note or not declined:
-                raise calendar_agent.CalendarError('No student availability note is ready to analyze.')
+            if not note:
+                raise calendar_agent.CalendarError('No student availability message is ready to analyze.')
             if not os.environ.get('GEMINI_API_KEY'):
                 raise calendar_agent.CalendarError('AI availability analysis is unavailable.')
             local_today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
