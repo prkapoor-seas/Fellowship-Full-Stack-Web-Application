@@ -37,6 +37,8 @@ def test_private_revision_and_scheduling(client, monkeypatch, thread, actor, rol
     assert client.post(URL, data=form).json == first.json
     assert len(calls) == 1
     assert calls[0]['role'] == role
+    assert calls[0]['user_name'] == ('Alex Student' if role == 'student' else 'Casey Faculty')
+    assert calls[0]['recipient_name'] == ('Casey Faculty' if role == 'student' else 'Alex Student')
     assert calls[0]['thread'][-1]['text'] == 'I am free Wednesday.'
     form.update(instruction='Make it warmer', draft=first.json['draft'])
     assert client.post(URL, data=form).status_code == 200

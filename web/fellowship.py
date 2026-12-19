@@ -775,13 +775,18 @@ def suggest_message_reply(application_id):
     offers = calendar_store.offers_for_application(application_id, current_user.net_id)
     state = calendar_store.scheduling_state(offers)
     context = {
-        'role': current_user.role, 'fellowship': conversation['fellowship_name'],
+        'role': current_user.role,
+        'user_name': (conversation['student_name'] if current_user.role == 'student'
+                      else conversation['faculty_name']),
+        'recipient_name': (conversation['faculty_name'] if current_user.role == 'student'
+                           else conversation['student_name']),
+        'fellowship': conversation['fellowship_name'],
         'application_status': conversation['status'], 'interview_status': state,
         'thread': [{'from': 'me' if m['sender_net_id'] == current_user.net_id else 'other participant',
                     'text': m['body'][:1200]} for m in conversation['messages'][-8:]],
         'current_draft': draft, 'instruction': instruction,
     }
-    key = _ai_cache_key('message_reply_v1', b'', {
+    key = _ai_cache_key('message_reply_v2', b'', {
         'user': current_user.net_id, 'application': application_id, 'context': context})
     result = get_cached_ai_result(key)
     if result is None:
