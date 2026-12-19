@@ -2295,3 +2295,9 @@ th.sortable.desc::after {
 .interview-preview-slots li { padding: .3rem 0; }
 .interview-preview form { display: flex; flex-direction: column; gap: .75rem; }
 @media (max-width: 700px) { .assistant-controls, .assistant-date-fields { grid-template-columns: 1fr; } .interview-choice { align-items: flex-start; flex-direction: column; } }
+
+#reply-assistant summary, #guided-scheduling summary { cursor: pointer; font-weight: 600; }
+#reply-assistant[open] > label, #reply-preview label { display: block; margin: .75rem 0 .35rem; }
+#reply-request { width: 100%; box-sizing: border-box; padding: .6rem; font: inherit; }
+#reply-assistant button { margin-top: .5rem; }
+.requested-duration:empty { display: none; }
