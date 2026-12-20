@@ -24,7 +24,8 @@
         <div>
           <span class="assistant-eyebrow">Interview</span>
           <h2 id="interview-status-heading">
-            {% if conversation.status in ('accepted', 'rejected') %}Conversation closed · {{ conversation.status|title }}
+            {% if conversation.status == 'rejected' and calendar_scheduling_state == 'cancel_pending' %}Rejected · interview cancellation pending
+            {% elif conversation.status in ('accepted', 'rejected') %}Conversation closed · {{ conversation.status|title }}
             {% elif calendar_scheduling_state == 'booked' %}Interview booked
             {% elif calendar_scheduling_state == 'cancel_pending' %}Cancellation pending
             {% elif calendar_scheduling_state == 'booking' %}Booking in progress
@@ -33,7 +34,9 @@
             {% elif interview_offers and interview_offers[0].status == 'expired' %}Offer expired
             {% else %}No interview proposed{% endif %}
           </h2>
-          {% if current_user.role == 'faculty' and calendar_scheduling_state == 'ready' and student_availability_note %}
+          {% if conversation.status == 'rejected' and calendar_scheduling_state == 'cancel_pending' %}
+          <p>The decision is final. Google Calendar has not confirmed cancellation yet; retry below.</p>
+          {% elif current_user.role == 'faculty' and calendar_scheduling_state == 'ready' and student_availability_note %}
           <p>The student shared availability in Messages. Review it with the proposed times before sending an offer.</p>
           {% elif calendar_scheduling_state == 'offered' %}
           <p>{{ 'Choose one of the available times below, or request new options.' if current_user.role == 'student' else "The current offer is awaiting the student's choice or a request for new times." }}</p>
@@ -43,7 +46,9 @@
           <p>Connect your calendar to help find times that work for both people.</p>
           {% endif %}
         </div>
-        {% if conversation.status not in ('accepted', 'rejected') %}
+        {% if conversation.status == 'rejected' and calendar_scheduling_state == 'cancel_pending' %}
+          <a class="btn btn--secondary" href="#interview-offers">Review cancellation</a>
+        {% elif conversation.status not in ('accepted', 'rejected') %}
           {% if calendar_scheduling_state != 'ready' %}
           <a class="btn btn--secondary" href="#interview-offers">{{ 'Choose a time' if current_user.role == 'student' and calendar_scheduling_state == 'offered' else 'Review interview' }}</a>
           {% elif current_user.role == 'faculty' %}

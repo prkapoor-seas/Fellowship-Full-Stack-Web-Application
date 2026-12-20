@@ -312,11 +312,14 @@ def finish_cancellation(application_id, offer_id, user_net_id):
                      else conversation['student_net_id'])
         conn.execute("UPDATE interview_offers SET status = 'cancelled' WHERE offer_id = ?",
                      (offer_id,))
+        body = ('The interview was cancelled because this application was rejected. '
+                'The conversation is closed.' if conversation['status'] == 'rejected' else
+                'The scheduled interview was cancelled.' if conversation['status'] == 'accepted' else
+                'The scheduled interview was cancelled. Faculty can propose new times.')
         conn.execute('''INSERT INTO application_messages
             (application_id, sender_net_id, recipient_net_id, body, email_status)
             VALUES (?, ?, ?, ?, ?)''',
-            (application_id, actor, recipient,
-             'The scheduled interview was cancelled. Faculty can propose new times.',
+            (application_id, actor, recipient, body,
              'skipped' if actor == conversation['student_net_id'] else 'pending'))
         conn.commit()
         return True

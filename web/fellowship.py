@@ -453,6 +453,21 @@ def decide_application(application_id):
 
     if update_application_status(application_id, current_user.net_id, decision):
         flash(f"Application {decision}.", "success")
+        if decision == 'rejected':
+            conversation = get_application_conversation(application_id, current_user.net_id)
+            offers = calendar_store.offers_for_application(application_id, current_user.net_id)
+            meeting = next((offer for offer in offers or []
+                            if offer['status'] in ('booked', 'cancel_pending')), None)
+            if meeting and calendar_store.begin_cancellation(
+                    application_id, meeting['offer_id'], current_user.net_id):
+                error = _sync_calendar_meeting(
+                    conversation, calendar_store.offers_for_application(
+                        application_id, current_user.net_id))
+                if error:
+                    flash(error + ' Interview cancellation is pending. Retry it in Messages.',
+                          'warning')
+                else:
+                    flash('The booked interview was cancelled in Google Calendar.', 'success')
         if decision == 'accepted' and application and application['status'] != 'accepted':
             if send_acceptance_email(application):
                 flash("The student was notified by email.", "success")

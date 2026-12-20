@@ -1085,6 +1085,48 @@ def _booked_meeting(tmp_path, monkeypatch):
     return offer_id, slot, event
 
 
+def test_rejecting_application_cancels_booked_google_interview(client, tmp_path, monkeypatch):
+    offer_id, _, event = _booked_meeting(tmp_path, monkeypatch)
+    deleted = []
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    monkeypatch.setattr(calendar_agent, 'delete_event', lambda *args: deleted.append(args))
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    response = client.post('/faculty/applications/100/decision', data={
+        'source': 'messages', 'decision': 'rejected', 'csrf_token': _csrf(client),
+    }, follow_redirects=True)
+    assert response.status_code == 200
+    assert b'booked interview was cancelled' in response.data
+    assert deleted == [('access', offer_id)]
+    assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
+    conversation = database.get_application_conversation(100, 'faculty1')
+    assert conversation['status'] == 'rejected'
+    assert conversation['messages'][-1]['body'].startswith(
+        'The interview was cancelled because this application was rejected.')
+    assert conversation['messages'][-1]['email_status'] == 'pending'
+    assert b'New message' not in response.data
+
+
+def test_rejection_keeps_failed_google_cancellation_pending(client, tmp_path, monkeypatch):
+    offer_id, _, event = _booked_meeting(tmp_path, monkeypatch)
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
+    monkeypatch.setattr(calendar_agent, 'delete_event',
+                        lambda *_: (_ for _ in ()).throw(calendar_agent.CalendarError('Google unavailable')))
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    response = client.post('/faculty/applications/100/decision', data={
+        'source': 'messages', 'decision': 'rejected', 'csrf_token': _csrf(client),
+    }, follow_redirects=True)
+    assert b'Interview cancellation is pending' in response.data
+    assert b'Review cancellation' in response.data
+    assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancel_pending'
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+    monkeypatch.setattr(calendar_agent, 'delete_event', lambda *_: None)
+    retry = client.post(f'/messages/100/interviews/{offer_id}/cancel',
+                        data={'csrf_token': _csrf(client)}, follow_redirects=True)
+    assert b'Interview cancelled' in retry.data
+    assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
+    assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 3
+
+
 def test_student_cancels_meeting_and_faculty_can_propose_again(client, tmp_path, monkeypatch):
     offer_id, slot, event = _booked_meeting(tmp_path, monkeypatch)
     calls = []
