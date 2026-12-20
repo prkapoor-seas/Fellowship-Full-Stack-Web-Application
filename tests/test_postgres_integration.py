@@ -90,9 +90,10 @@ def test_web_and_analytics_postgres_roundtrip(postgres_databases, client):
     offer_id = calendar_store.create_offer(1, 'faculty-test', slots,
                                            'America/New_York', 'Please interview')
     assert calendar_store.offers_for_application(1, 'student-test')[0]['offer_id'] == offer_id
-    queued = database.claim_next_message_email()
-    assert queued['body'] == 'Please interview'
-    database.finish_message_email(queued['message_id'], sent=True)
+    offer_message = database.get_application_conversation(1, 'student-test')['messages'][-1]
+    assert offer_message['body'] == 'Please interview'
+    assert offer_message['email_status'] == 'skipped'
+    assert database.claim_next_message_email() is None
     claim = calendar_store.claim_slot(1, offer_id, 'student-test', 0)
     assert claim['student_email'] == 'student-test@example.org'
     calendar_store.finish_booking(offer_id, offer_id)
