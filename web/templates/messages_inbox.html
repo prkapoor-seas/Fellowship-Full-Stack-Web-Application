@@ -19,6 +19,24 @@
         <h1>Messages</h1>
         <p>Conversations about your fellowship applications.</p>
       </div>
+      {% if calendar_health and calendar_health.status == 'reconnect_required' %}
+      <section class="empty-state-card" role="alert">
+        <h2>Reconnect Google Calendar</h2>
+        <p>Google no longer accepts your calendar connection. Scheduling and cancellations may need your attention.</p>
+        <a class="btn btn--primary" href="{{ url_for('calendar_connect') }}">Reconnect calendar</a>
+      </section>
+      {% elif calendar_health and calendar_health.status == 'temporary_error' %}
+      <p role="status">Google Calendar could not be checked recently. The assistant will try again.</p>
+      {% endif %}
+      {% if pending_cancellations %}
+      <section class="empty-state-card" role="status">
+        <h2>Interview cancellations need attention</h2>
+        {% for item in pending_cancellations %}
+        <p><a href="{{ url_for('application_messages', application_id=item.application_id) }}">{{ item.fellowship_name }}</a>
+          · {{ 'Google cancellation failed; open Messages to retry.' if item.job and item.job.status == 'failed' else 'Google cancellation is pending.' }}</p>
+        {% endfor %}
+      </section>
+      {% endif %}
       {% if conversations %}
       <div class="message-inbox-list">
         {% for item in conversations %}

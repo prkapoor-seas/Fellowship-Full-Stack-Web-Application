@@ -4,6 +4,7 @@ from email import message_from_string
 import calendar_store
 import database
 import fellowship
+import calendar_worker
 import message_mailer
 from Users import AuthUser
 
@@ -125,6 +126,8 @@ def test_faculty_decision_in_messages_closes_both_views(client, tmp_path, monkey
     assert b'Conversation closed' in response.data
     assert b'New message' not in response.data
     assert b'Accept student' not in response.data
+    assert sent == []
+    assert calendar_worker.run_next_job() is True
     assert sent == ['alex@yale.edu']
     assert client.post(url, data={'source': 'messages', 'decision': 'rejected',
                                   'csrf_token': token}, follow_redirects=True).status_code == 200

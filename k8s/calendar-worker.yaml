@@ -1,0 +1,28 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: calendar-worker
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app: calendar-worker}
+  template:
+    metadata:
+      labels: {app: calendar-worker}
+    spec:
+      containers:
+        - name: calendar-worker
+          image: labsatyale-web:SET_BY_RELEASE_SCRIPT
+          imagePullPolicy: Never
+          command: ["python", "-u", "/app/calendar_worker.py"]
+          env:
+            - name: POSTGRES_PASSWORD
+              valueFrom:
+                secretKeyRef:
+                  name: labsatyale-secrets
+                  key: POSTGRES_PASSWORD
+            - name: DATABASE_URL
+              value: postgresql://labsatyale:$(POSTGRES_PASSWORD)@postgres:5432/labsatyale
+          envFrom:
+            - secretRef:
+                name: labsatyale-secrets

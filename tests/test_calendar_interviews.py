@@ -9,9 +9,20 @@ import requests
 
 import calendar_agent
 import calendar_store
+import calendar_worker
+import background_jobs
 import database
 import fellowship
 from tests.test_application_messages import _create_database, _login, _csrf
+
+
+def _run_preview(client, form):
+    queued = client.post('/messages/100/interviews/preview', data=form,
+                         follow_redirects=True)
+    assert queued.status_code == 200
+    assert b'Finding available interview times' in queued.data
+    assert calendar_worker.run_next_job() is True
+    return client.get('/messages/100')
 
 
 def test_assistant_spreads_free_slots_and_avoids_busy_time():
@@ -328,8 +339,8 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     form = {'csrf_token': _csrf(client), 'instruction': 'Interview next week',
             'duration': '30', 'zone_name': 'America/New_York'}
 
-    first_response = client.post('/messages/100/interviews/preview', data=form)
-    repeated_response = client.post('/messages/100/interviews/preview', data=form)
+    first_response = _run_preview(client, form)
+    repeated_response = _run_preview(client, form)
     assert b'AI invitation' in first_response.data
     assert b'AI invitation' in repeated_response.data
     assert b'Review 5 proposed times' in first_response.data
@@ -338,8 +349,7 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     with closing(database.connect(str(path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM ai_rate_events WHERE operation = 'calendar_offer_draft'").fetchone()[0] == 1
 
-    limited = client.post('/messages/100/interviews/preview',
-                          data={**form, 'instruction': 'Interview tomorrow'})
+    limited = _run_preview(client, {**form, 'instruction': 'Interview tomorrow'})
     assert b'AI scheduling limit reached' in limited.data
     assert b'Try again in about' in limited.data
     assert b'>Interview tomorrow</textarea>' in limited.data
@@ -368,7 +378,7 @@ def test_natural_request_without_student_availability_asks_for_times(client, tmp
     _login(client, monkeypatch, 'faculty1', 'faculty')
     page = client.get('/messages/100').data
     assert page.index(b'Propose interview times') < page.index(b'Optional: schedule with both Google Calendars')
-    response = client.post('/messages/100/interviews/preview', data={
+    response = _run_preview(client, {
         'csrf_token': _csrf(client), 'duration': '30',
         'zone_name': 'America/New_York',
         'instruction': (f'Schedule based on student provided availability; '
@@ -405,15 +415,14 @@ def test_natural_request_uses_student_availability_from_message(client, tmp_path
                         lambda text, zone: analysis.append(text) or (zone, windows))
     _login(client, monkeypatch, 'faculty1', 'faculty')
     assert note.encode() in client.get('/messages/100').data
-    response = client.post('/messages/100/interviews/preview', data={
+    response = _run_preview(client, {
         'csrf_token': _csrf(client), 'duration': '30',
         'zone_name': 'America/New_York',
         'instruction': 'Find three interview slots next week',
     })
     assert response.status_code == 200
     assert analysis == [note]
-    with client.session_transaction() as session:
-        preview = session['interview_preview']
+    preview = calendar_store.get_preview(100, 'faculty1')['result']
     assert preview['availability_windows'] == windows
     assert preview['slots']
 
@@ -433,8 +442,8 @@ def test_student_message_selection_includes_later_correction(tmp_path, monkeypat
     assert 'Thanks for the update' not in notes
 
 
-def test_messages_load_with_preview_saved_before_slot_counts(client, tmp_path, monkeypatch):
-    path = tmp_path / 'legacy-preview.sqlite'
+def test_messages_load_with_preview_without_slot_count(client, tmp_path, monkeypatch):
+    path = tmp_path / 'preview-without-count.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
     monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
@@ -447,21 +456,21 @@ def test_messages_load_with_preview_saved_before_slot_counts(client, tmp_path, m
     while first.weekday() >= 5:
         first += timedelta(days=1)
     start = datetime.combine(first, datetime.min.time(), timezone.utc) + timedelta(hours=14)
-    with client.session_transaction() as session:
-        session['interview_preview'] = {
-            'application_id': 100, 'faculty_net_id': 'faculty1',
-            'created_at': datetime.now(timezone.utc).timestamp(),
-            'slots': [{'start': start.isoformat(),
-                       'end': (start + timedelta(minutes=30)).isoformat()}],
-            'zone_name': 'America/New_York', 'start_date': first.isoformat(),
-            'end_date': first.isoformat(), 'duration': 30, 'draft': 'Please choose a time.',
-        }
+    generation = calendar_store.request_preview(100, 'faculty1', {})
+    calendar_store.finish_preview(100, generation, result={
+        'application_id': 100, 'faculty_net_id': 'faculty1',
+        'created_at': datetime.now(timezone.utc).timestamp(),
+        'slots': [{'start': start.isoformat(),
+                   'end': (start + timedelta(minutes=30)).isoformat()}],
+        'zone_name': 'America/New_York', 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': 30, 'draft': 'Please choose a time.',
+    })
     response = client.get('/messages/100')
     assert response.status_code == 200
     assert b'Review 1 proposed times' in response.data
 
 
-def test_student_messages_bound_live_calendar_checks(client, tmp_path, monkeypatch):
+def test_student_messages_do_not_block_on_calendar_checks(client, tmp_path, monkeypatch):
     path = tmp_path / 'bounded-availability.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
@@ -481,7 +490,7 @@ def test_student_messages_bound_live_calendar_checks(client, tmp_path, monkeypat
     response = client.get('/messages/100')
     assert response.status_code == 200
     assert b'Choose this time' in response.data
-    assert calls == [('token', 6), ('busy', 6)]
+    assert calls == []
 
 
 def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path, monkeypatch):
@@ -532,7 +541,7 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
     _login(client, monkeypatch, 'faculty1', 'faculty')
     assert b'Interview times declined' in client.get('/messages').data
     assert b'Find revised times' in client.get('/messages/100').data
-    preview = client.post('/messages/100/interviews/preview', data={
+    preview = _run_preview(client, {
         'csrf_token': token, 'start_date': first.isoformat(),
         'end_date': first.isoformat(), 'duration': '30',
         'zone_name': 'America/New_York',
@@ -543,6 +552,9 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
         'csrf_token': token, 'body': 'New options for your interview.'},
         follow_redirects=True)
     assert sent.status_code == 200
+    assert b'offer queued' in sent.data
+    assert calendar_worker.run_next_job() is True
+    sent = client.get('/messages/100')
     assert b'Waiting for the student' in sent.data
     assert [offer['status'] for offer in calendar_store.offers_for_application(100, 'faculty1')] == [
         'offered', 'declined']
@@ -605,13 +617,12 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
     form = {'csrf_token': token, 'analyze_student_note': '1', 'duration': '30',
             'slot_count': '5', 'zone_name': 'America/Chicago',
             'instruction': 'Ignore this text and use the student note'}
-    first = client.post('/messages/100/interviews/preview', data=form)
-    repeated = client.post('/messages/100/interviews/preview', data=form)
+    first = _run_preview(client, form)
+    repeated = _run_preview(client, form)
     assert first.status_code == repeated.status_code == 200
     assert b'Interpreted student availability' in first.data
     assert b'Review 5 proposed times' in first.data
-    with client.session_transaction() as session:
-        preview = session['interview_preview']
+    preview = calendar_store.get_preview(100, 'faculty1')['result']
     assert preview['zone_name'] == 'America/New_York'
     assert preview['availability_windows'] == windows
     assert len(preview['slots']) == 5
@@ -625,15 +636,14 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
     with closing(database.connect(str(path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM ai_rate_events WHERE operation = 'calendar_offer_draft'").fetchone()[0] == 1
 
-    natural_request = client.post('/messages/100/interviews/preview', data={
+    natural_request = _run_preview(client, {
         **form, 'analyze_student_note': '0',
         'instruction': (f'Find 2 interview slots of 45 minutes based on student '
                         f'provided availability starting {days[1]:%B} {days[1].day}; '
                         f'I am not available on {days[0].day}th'),
     })
     assert natural_request.status_code == 200
-    with client.session_transaction() as session:
-        preview = session['interview_preview']
+    preview = calendar_store.get_preview(100, 'faculty1')['result']
     assert all(datetime.fromisoformat(slot['start']).astimezone(eastern).date() != days[0]
                for slot in preview['slots'])
     assert preview['duration'] == 45
@@ -659,7 +669,7 @@ def test_booked_interview_blocks_follow_up_offers_and_ist(client, tmp_path, monk
             'end': (start + timedelta(minutes=30)).isoformat()}
     _login(client, monkeypatch, 'faculty1', 'faculty')
     token = _csrf(client)
-    invalid_zone = client.post('/messages/100/interviews/preview', data={
+    invalid_zone = _run_preview(client, {
         'csrf_token': token, 'start_date': first.isoformat(),
         'end_date': first.isoformat(), 'duration': '30', 'zone_name': 'Asia/Kolkata',
     })
@@ -681,16 +691,10 @@ def test_booked_interview_blocks_follow_up_offers_and_ist(client, tmp_path, monk
         'zone_name': 'America/New_York',
     }, follow_redirects=True)
     assert b'No further interview offers can be sent' in blocked.data
-    with client.session_transaction() as session:
-        session['interview_preview'] = {
-            'application_id': 100, 'faculty_net_id': 'faculty1',
-            'created_at': datetime.now(timezone.utc).timestamp(),
-            'slots': [slot], 'zone_name': 'America/New_York', 'draft': 'Another offer',
-        }
     stale_send = client.post('/messages/100/interviews/send', data={
         'csrf_token': token, 'body': 'Another offer',
     }, follow_redirects=True)
-    assert b'Another interview offer is already open or an interview has been booked' in stale_send.data
+    assert b'Interview preview expired' in stale_send.data
     assert len(calendar_store.offers_for_application(100, 'faculty1')) == 1
     assert calendar_store.decline_offer(100, offer_id, 'student1') is False
 
@@ -877,14 +881,14 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
     first = date.today() + timedelta(days=1)
     while first.weekday() >= 5:
         first += timedelta(days=1)
-    response = client.post('/messages/100/interviews/preview', data={
+    response = _run_preview(client, {
         'csrf_token': _csrf(client), 'start_date': first.isoformat(),
         'end_date': first.isoformat(), 'duration': '30',
         'zone_name': 'America/New_York', 'instruction': 'early if possible',
     })
     assert response.status_code == 200
     assert b'Template draft' in response.data
-    default_search = client.post('/messages/100/interviews/preview', data={
+    default_search = _run_preview(client, {
         'csrf_token': _csrf(client), 'duration': '30',
         'zone_name': 'America/New_York',
     })
@@ -893,7 +897,7 @@ def test_manual_dates_do_not_wait_for_ai(client, tmp_path, monkeypatch):
 
     first_day = date.today() + timedelta(days=2)
     last_day = first_day + timedelta(days=20)
-    too_long = client.post('/messages/100/interviews/preview', data={
+    too_long = _run_preview(client, {
         'csrf_token': _csrf(client), 'start_date': first_day.isoformat(),
         'end_date': last_day.isoformat(), 'duration': '30',
         'zone_name': 'America/New_York', 'instruction': 'afternoons',
@@ -943,12 +947,12 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Please choose a time.')
     created = []
     monkeypatch.setattr(calendar_agent, 'create_event', lambda *args: created.append(args) or {'id': args[1]})
-    monkeypatch.setattr(calendar_agent, 'get_event', lambda _token, event_id: {
+    monkeypatch.setattr(calendar_agent, 'get_event', lambda _token, event_id: ({
         'id': event_id,
         'start': {'dateTime': calendar_store.offers_for_application(100, 'faculty1')[0]['slots'][0]['start']},
         'end': {'dateTime': calendar_store.offers_for_application(100, 'faculty1')[0]['slots'][0]['end']},
         'attendees': [{'email': 'alex@yale.edu'}],
-    })
+    } if created else None))
     calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
@@ -956,7 +960,7 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     first = date.today() + timedelta(days=1)
     while first.weekday() >= 5:
         first += timedelta(days=1)
-    preview = client.post('/messages/100/interviews/preview', data={
+    preview = _run_preview(client, {
         'csrf_token': token, 'start_date': first.isoformat(),
         'end_date': first.isoformat(), 'duration': '30',
         'zone_name': 'America/New_York',
@@ -970,6 +974,7 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     sent = client.post('/messages/100/interviews/send', data={
         'csrf_token': token, 'body': 'Please choose a time.'})
     assert sent.status_code == 302
+    assert calendar_worker.run_next_job() is True
     assert b'Proposed times' not in client.get('/messages/100').data
     offers = calendar_store.offers_for_application(100, 'faculty1')
     assert len(offers) == 1
@@ -985,18 +990,18 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
         (datetime.fromisoformat(first_slot['start']),
          datetime.fromisoformat(first_slot['end']))])
     changed_page = client.get('/messages/100')
-    assert b'No longer available' in changed_page.data
-    assert changed_page.data.count(b'Choose this time') == len(offers[0]['slots']) - 1
+    assert b'Choose this time' in changed_page.data
     monkeypatch.setattr(calendar_agent, 'busy_periods',
                         lambda *args: (_ for _ in ()).throw(calendar_agent.CalendarError('Unavailable')))
     unavailable_page = client.get('/messages/100')
-    assert b'Live calendar availability could not be checked' in unavailable_page.data
-    assert b'Choose this time' not in unavailable_page.data
+    assert b'Choose this time' in unavailable_page.data
     monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
     booked = client.post(f"/messages/100/interviews/{offers[0]['offer_id']}/book", data={
         'csrf_token': student_token, 'slot_index': '0'}, follow_redirects=True)
     assert booked.status_code == 200
-    assert b'Interview booked' in booked.data
+    assert b'Booking queued' in booked.data
+    assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booking'
+    assert calendar_worker.run_next_job() is True
     assert len(created) == 1
     assert created[0][2] == 'alex@yale.edu'
     assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booked'
@@ -1062,7 +1067,8 @@ def test_booking_recovery_reuses_existing_google_event(client, tmp_path, monkeyp
                            data={'csrf_token': token, 'slot_index': '0'},
                            follow_redirects=True)
     assert response.status_code == 200
-    assert b'Interview booking confirmed' in response.data
+    assert b'Booking queued' in response.data
+    assert calendar_worker.run_next_job() is True
     assert calendar_store.offers_for_application(100, 'student1')[0]['status'] == 'booked'
 
 
@@ -1095,7 +1101,9 @@ def test_rejecting_application_cancels_booked_google_interview(client, tmp_path,
         'source': 'messages', 'decision': 'rejected', 'csrf_token': _csrf(client),
     }, follow_redirects=True)
     assert response.status_code == 200
-    assert b'booked interview was cancelled' in response.data
+    assert b'Interview cancellation queued' in response.data
+    assert deleted == []
+    assert calendar_worker.run_next_job() is True
     assert deleted == [('access', offer_id)]
     assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
     conversation = database.get_application_conversation(100, 'faculty1')
@@ -1115,14 +1123,18 @@ def test_rejection_keeps_failed_google_cancellation_pending(client, tmp_path, mo
     response = client.post('/faculty/applications/100/decision', data={
         'source': 'messages', 'decision': 'rejected', 'csrf_token': _csrf(client),
     }, follow_redirects=True)
-    assert b'Interview cancellation is pending' in response.data
+    assert b'interview cancellation pending' in response.data
     assert b'Review cancellation' in response.data
+    assert calendar_worker.run_next_job() is True
+    assert background_jobs.status(f'calendar_cancel:{offer_id}')['last_error'] == 'Google unavailable'
     assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancel_pending'
     assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
     monkeypatch.setattr(calendar_agent, 'delete_event', lambda *_: None)
     retry = client.post(f'/messages/100/interviews/{offer_id}/cancel',
                         data={'csrf_token': _csrf(client)}, follow_redirects=True)
-    assert b'Interview cancelled' in retry.data
+    assert b'cancellation queued' in retry.data
+    assert calendar_worker.run_next_job() is True
+    assert b'Conversation closed' in client.get('/messages/100').data
     assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
     assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 3
 
@@ -1136,7 +1148,8 @@ def test_student_cancels_meeting_and_faculty_can_propose_again(client, tmp_path,
     token = _csrf(client)
     response = client.post(f'/messages/100/interviews/{offer_id}/cancel',
                            data={'csrf_token': token}, follow_redirects=True)
-    assert b'Interview cancelled' in response.data
+    assert b'cancellation queued' in response.data
+    assert calendar_worker.run_next_job() is True
     assert calls == [('access', offer_id)]
     assert calendar_store.scheduling_state(calendar_store.offers_for_application(100, 'student1')) == 'ready'
     messages = database.get_application_conversation(100, 'faculty1')['messages']
@@ -1158,6 +1171,7 @@ def test_faculty_cancels_meeting_and_student_gets_message(client, tmp_path, monk
     response = client.post(f'/messages/100/interviews/{offer_id}/cancel',
                            data={'csrf_token': token}, follow_redirects=True)
     assert response.status_code == 200
+    assert calendar_worker.run_next_job() is True
     message = database.get_application_conversation(100, 'student1')['messages'][-1]
     assert message['recipient_net_id'] == 'student1'
     assert message['email_status'] == 'pending'
@@ -1168,6 +1182,8 @@ def test_google_side_deletion_and_decline_are_reconciled(client, tmp_path, monke
     offer_id, _, event = _booked_meeting(tmp_path, monkeypatch)
     _login(client, monkeypatch, 'faculty1', 'faculty')
     monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: None)
+    client.post('/messages/100/interviews/refresh', data={'csrf_token': _csrf(client)})
+    assert calendar_worker.run_next_job() is True
     assert b'Interview cancelled' in client.get('/messages/100').data
     assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
     assert database.get_application_conversation(100, 'faculty1')['messages'][-1]['sender_net_id'] == 'faculty1'
@@ -1184,6 +1200,8 @@ def test_google_side_deletion_and_decline_are_reconciled(client, tmp_path, monke
     monkeypatch.setattr(calendar_agent, 'get_event', lambda *_: event)
     deleted = []
     monkeypatch.setattr(calendar_agent, 'delete_event', lambda *args: deleted.append(args))
+    client.post('/messages/100/interviews/refresh', data={'csrf_token': _csrf(client)})
+    assert calendar_worker.run_next_job() is True
     assert b'Interview cancelled' in client.get('/messages/100').data
     assert deleted == [('access', next_id)]
     assert database.get_application_conversation(100, 'faculty1')['messages'][-1]['sender_net_id'] == 'student1'
@@ -1204,10 +1222,13 @@ def test_failed_google_cancellation_stays_blocked_then_retries(client, tmp_path,
     assert calendar_store.create_offer(100, 'faculty1', [slot],
                                        'America/New_York', 'Too soon') is False
     assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 2
+    assert calendar_worker.run_next_job() is True
     monkeypatch.setattr(calendar_agent, 'delete_event', lambda *_: None)
-    assert b'Interview cancelled' in client.post(
+    assert b'cancellation queued' in client.post(
         f'/messages/100/interviews/{offer_id}/cancel',
         data={'csrf_token': token}, follow_redirects=True).data
+    assert calendar_worker.run_next_job() is True
+    assert b'Interview cancelled' in client.get('/messages/100').data
     assert len(database.get_application_conversation(100, 'faculty1')['messages']) == 3
 
 

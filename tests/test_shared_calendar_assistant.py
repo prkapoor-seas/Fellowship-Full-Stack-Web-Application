@@ -3,6 +3,7 @@ from urllib.parse import parse_qs, urlsplit
 
 import calendar_agent
 import calendar_assistant
+import calendar_worker
 import calendar_store
 import database
 from tests.test_application_messages import _create_database, _csrf, _login
@@ -65,7 +66,9 @@ def test_student_connects_read_only_and_assistant_proposes_without_ai(
     connected = client.get(f'/calendar/callback?state={state}&code=student-code',
                            follow_redirects=True)
     assert connected.status_code == 200
-    assert b'Available choices' in connected.data
+    assert b'Available choices' not in connected.data
+    assert calendar_worker.run_next_job() is True
+    assert b'Available choices' in client.get('/messages/100').data
     assert set(queries[:2]) == {'faculty-token', 'student-token'}
     assert calendar_store.get_connection('student1') == 'student-token'
     assert calendar_store.assistant_request(100, 'student1')['status'] == 'offered'
@@ -144,6 +147,7 @@ def test_student_reschedules_booked_meeting_with_shared_times(
     response = client.post(f'/messages/100/interviews/{old_id}/reschedule',
                            data={'csrf_token': token}, follow_redirects=True)
     assert response.status_code == 200
+    assert calendar_worker.run_next_job() is True
     assert deleted == [('faculty-token', old_id)]
     statuses = [item['status'] for item in calendar_store.offers_for_application(100, 'student1')]
     assert statuses == ['offered', 'cancelled']

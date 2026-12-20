@@ -143,8 +143,9 @@ def test_acceptance_email_uses_configured_smtp(monkeypatch):
     sent = {}
 
     class FakeSMTP:
-        def __init__(self, host, port):
+        def __init__(self, host, port, timeout=None):
             sent["server"] = (host, port)
+            sent["timeout"] = timeout
 
         def starttls(self):
             sent["tls"] = True
@@ -171,6 +172,7 @@ def test_acceptance_email_uses_configured_smtp(monkeypatch):
 
     assert result is True
     assert sent["server"] == ("smtp.gmail.com", 587)
+    assert sent["timeout"] == 10
     assert sent["message"][1] == "alex@yale.edu"
     assert "Robotics Fellowship" in sent["message"][2]
     assert sent["quit"] is True

@@ -69,14 +69,16 @@ def test_faculty_acceptance_updates_status_and_sends_email(client, monkeypatch):
         lambda application_id, faculty_id, decision: calls.append(decision) or True,
     )
     monkeypatch.setattr(
-        fellowship, "send_acceptance_email", lambda application: calls.append("email") or True
+        fellowship.background_jobs, "enqueue",
+        lambda key, kind, payload: calls.append((key, kind, payload)),
     )
 
     response = client.post(
         "/faculty/applications/12/decision", data={"decision": "accepted"}
     )
     assert response.status_code == 302
-    assert calls == ["accepted", "email"]
+    assert calls == ["accepted", ("acceptance_email:12", "acceptance_email",
+                                   {"application_id": 12, "faculty_net_id": "user1"})]
 
 
 def test_reaccepting_application_does_not_send_duplicate_email(client, monkeypatch):
@@ -131,14 +133,15 @@ def test_faculty_can_resend_email_for_accepted_application(client, monkeypatch):
     monkeypatch.setattr(
         fellowship, "get_application_decision_details", lambda *args: application
     )
-    monkeypatch.setattr(
-        fellowship, "send_acceptance_email", lambda details: calls.append(details) or True
-    )
+    monkeypatch.setattr(fellowship.background_jobs, "retry", lambda key: False)
+    monkeypatch.setattr(fellowship.background_jobs, "enqueue",
+                        lambda key, kind, payload: calls.append((key, kind, payload)))
 
     response = client.post("/faculty/applications/12/notify-acceptance")
 
     assert response.status_code == 302
-    assert calls == [application]
+    assert calls == [("acceptance_email:12", "acceptance_email",
+                      {"application_id": 12, "faculty_net_id": "user1"})]
 
 
 def test_faculty_cannot_send_acceptance_email_for_rejected_application(client, monkeypatch):

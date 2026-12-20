@@ -29,6 +29,10 @@ class CalendarError(Exception):
     """An actionable, safe-to-display calendar integration error."""
 
 
+class CalendarReconnectRequired(CalendarError):
+    """Google rejected the saved refresh token; user action is required."""
+
+
 def configured():
     return all(os.environ.get(name) for name in (
         'GOOGLE_CLIENT_ID', 'GOOGLE_CLIENT_SECRET', 'CALENDAR_TOKEN_KEY',
@@ -75,7 +79,7 @@ def access_token(encrypted_refresh_token, timeout=15):
     try:
         refresh_token = cipher().decrypt(encrypted_refresh_token.encode()).decode()
     except InvalidToken as exc:
-        raise CalendarError(
+        raise CalendarReconnectRequired(
             'Saved Google Calendar connection cannot be read with the current encryption key. '
             'Reconnect Google Calendar.'
         ) from exc
@@ -86,6 +90,14 @@ def access_token(encrypted_refresh_token, timeout=15):
             'client_secret': os.environ['GOOGLE_CLIENT_SECRET'],
             'grant_type': 'refresh_token',
         }, timeout=timeout)
+        if response.status_code in (400, 401):
+            try:
+                reason = response.json().get('error')
+            except (ValueError, AttributeError):
+                reason = None
+            if reason == 'invalid_grant':
+                raise CalendarReconnectRequired(
+                    'Google Calendar authorization expired. Reconnect Google Calendar.')
         response.raise_for_status()
         return response.json()['access_token']
     except (requests.RequestException, ValueError, KeyError) as exc:
@@ -111,10 +123,13 @@ def _request(method, path, token, timeout=15, **kwargs):
                 'Enable Google Calendar API in Google Cloud, then try again.'
             ) from exc
         if response.status_code == 403 and 'insufficientPermissions' in reasons:
-            raise CalendarError(
+            raise CalendarReconnectRequired(
                 'Reconnect Google Calendar to grant permission to check all your calendars.'
             ) from exc
-        if response.status_code in (401, 403):
+        if response.status_code == 401:
+            raise CalendarReconnectRequired(
+                'Google Calendar authorization expired. Reconnect Google Calendar.') from exc
+        if response.status_code == 403:
             raise CalendarError(
                 'Google Calendar denied access. Check the Calendar API and permissions, '
                 'then reconnect your Google Calendar.'

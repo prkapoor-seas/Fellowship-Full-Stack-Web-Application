@@ -16,6 +16,7 @@ def test_commit_tag_is_used_for_both_web_releases_and_analytics():
         ('k8s/canary/web-canary.yaml', 'web-canary'),
         ('k8s/analytics.yaml', 'analytics'),
         ('k8s/message-mailer.yaml', 'message-mailer'),
+        ('k8s/calendar-worker.yaml', 'calendar-worker'),
     ):
         rendered = release.render(Path(file), tag)
         document = next(doc for doc in yaml.safe_load_all(rendered)
@@ -106,6 +107,22 @@ def test_existing_canary_traffic_is_disabled_before_replacement(monkeypatch):
     assert 'canary-weight=0' in calls[0]
     assert calls.index('build') < calls.index('apply')
     assert any('canary-weight=0' in call for call in calls[calls.index('apply') + 1:])
+
+
+def test_stopping_canary_restores_stable_calendar_worker(monkeypatch):
+    calls = []
+    monkeypatch.setattr(release, 'require_minikube_postgres', lambda: None)
+    monkeypatch.setattr(release, 'require_stable_on_postgres',
+                        lambda: {'spec': {'template': {'spec': {'containers': [{
+                            'env': [{'name': 'APP_VERSION', 'value': 'git-stable'}]
+                        }]}}}})
+    monkeypatch.setattr(release, 'apply_manifests',
+                        lambda paths, tag: calls.append((str(paths[0]), tag)))
+    monkeypatch.setattr(release, 'command',
+                        lambda *args, **kwargs: calls.append(' '.join(args)))
+    release.stop_canary()
+    assert calls[0] == ('k8s/calendar-worker.yaml', 'git-stable')
+    assert calls[-1].startswith('kubectl delete -f k8s/canary/web-canary.yaml')
 
 
 def test_legacy_eligibility_is_preserved_during_copy():

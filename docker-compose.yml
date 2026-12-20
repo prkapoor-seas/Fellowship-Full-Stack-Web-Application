@@ -74,5 +74,23 @@ services:
         condition: service_healthy
     restart: unless-stopped
 
+  calendar-worker:
+    build: ./web
+    command: ["python", "-u", "calendar_worker.py"]
+    environment:
+      APP_SECRET_KEY: ${APP_SECRET_KEY:?set APP_SECRET_KEY in .env}
+      DATABASE_URL: postgresql://labsatyale:${POSTGRES_PASSWORD}@postgres:5432/labsatyale
+      SMTP_EMAIL: ${SMTP_EMAIL:-}
+      SMTP_PASSWORD: ${SMTP_PASSWORD:-}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:8080}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      CALENDAR_TOKEN_KEY: ${CALENDAR_TOKEN_KEY:-}
+      GOOGLE_OAUTH_REDIRECT_URI: ${GOOGLE_OAUTH_REDIRECT_URI:-http://localhost:8080/calendar/callback}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    restart: unless-stopped
+
 volumes:
   postgres-data:
