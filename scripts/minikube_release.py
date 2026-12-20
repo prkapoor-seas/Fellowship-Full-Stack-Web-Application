@@ -44,7 +44,8 @@ def commit_tag():
 
 def render(path, tag):
     source = (ROOT / path).read_text()
-    if path.name in ('web-stable.yaml', 'web-canary.yaml', 'message-mailer.yaml'):
+    if path.name in ('web-stable.yaml', 'web-canary.yaml', 'message-mailer.yaml',
+                     'calendar-worker.yaml'):
         image = 'labsatyale-web:' + PLACEHOLDER
         if source.count(image) != 1:
             raise ReleaseError(f'Expected one web image placeholder in {path}')
@@ -146,7 +147,8 @@ def require_stable_on_postgres():
 def require_legacy_writers_stopped():
     for name, key in (('web-stable', 'DATABASE_URL'),
                       ('analytics', 'ANALYTICS_DATABASE_URL'),
-                      ('message-mailer', 'DATABASE_URL')):
+                      ('message-mailer', 'DATABASE_URL'),
+                      ('calendar-worker', 'DATABASE_URL')):
         deployment = kubectl_object('deployment', name, missing_ok=True)
         if deployment and env_value(deployment, key) is None and deployment['spec'].get('replicas', 1):
             raise ReleaseError(f'Scale legacy {name} to zero after backing up SQLite data.')
@@ -180,11 +182,12 @@ def deploy_stable(tag, *, allow_empty=False):
     build_images(tag)
     apply_manifests([
         Path('k8s/analytics.yaml'), Path('k8s/message-mailer.yaml'),
-        Path('k8s/web-stable.yaml'),
+        Path('k8s/calendar-worker.yaml'), Path('k8s/web-stable.yaml'),
     ], tag)
     command('kubectl', 'rollout', 'status', 'deployment/analytics', '--timeout=120s')
     command('kubectl', 'rollout', 'status', 'deployment/web-stable', '--timeout=120s')
     command('kubectl', 'rollout', 'status', 'deployment/message-mailer', '--timeout=120s')
+    command('kubectl', 'rollout', 'status', 'deployment/calendar-worker', '--timeout=120s')
     command('kubectl', 'apply', '-f', 'k8s/ingress.yaml')
     print(f'Stable release {tag} is running. Verify login, fellowships, applications, and messages.')
 
@@ -196,10 +199,12 @@ def deploy_canary(tag):
         command('kubectl', 'annotate', 'ingress', 'web-canary', '--overwrite',
                 'nginx.ingress.kubernetes.io/canary-weight=0')
     build_images(tag)
-    apply_manifests([Path('k8s/canary/web-canary.yaml')], tag)
+    apply_manifests([Path('k8s/canary/web-canary.yaml'),
+                     Path('k8s/calendar-worker.yaml')], tag)
     command('kubectl', 'annotate', 'ingress', 'web-canary', '--overwrite',
             'nginx.ingress.kubernetes.io/canary-weight=0')
     command('kubectl', 'rollout', 'status', 'deployment/web-canary', '--timeout=120s')
+    command('kubectl', 'rollout', 'status', 'deployment/calendar-worker', '--timeout=120s')
     canary = kubectl_object('deployment', 'web-canary')
     if image(canary) != 'labsatyale-web:' + tag or env_value(canary, 'APP_VERSION') != tag:
         raise ReleaseError('Canary image and APP_VERSION do not match the Git commit.')
@@ -221,30 +226,42 @@ def promote(tag):
     command('kubectl', 'rollout', 'status', 'deployment/web-canary', '--timeout=60s')
     apply_manifests([
         Path('k8s/analytics.yaml'), Path('k8s/message-mailer.yaml'),
-        Path('k8s/web-stable.yaml'),
+        Path('k8s/calendar-worker.yaml'), Path('k8s/web-stable.yaml'),
     ], tag)
-    for name in ('analytics', 'web-stable', 'message-mailer'):
+    for name in ('analytics', 'web-stable', 'message-mailer', 'calendar-worker'):
         command('kubectl', 'rollout', 'status', f'deployment/{name}', '--timeout=120s')
     command('kubectl', 'delete', '-f', 'k8s/canary/web-canary.yaml')
-    print(f'Promoted {tag}; web, mailer, and analytics now use images from the same commit.')
+    print(f'Promoted {tag}; web, workers, and analytics now use images from the same commit.')
+
+
+def stop_canary():
+    require_minikube_postgres()
+    stable = require_stable_on_postgres()
+    stable_tag = env_value(stable, 'APP_VERSION')
+    apply_manifests([Path('k8s/calendar-worker.yaml')], stable_tag)
+    command('kubectl', 'rollout', 'status', 'deployment/calendar-worker', '--timeout=120s')
+    command('kubectl', 'delete', '-f', 'k8s/canary/web-canary.yaml', '--ignore-not-found')
+    print(f'Canary stopped; calendar worker restored to {stable_tag}.')
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument('action', choices=('stable', 'canary', 'promote'))
+    parser.add_argument('action', choices=('stable', 'canary', 'promote', 'stop-canary'))
     parser.add_argument('--allow-empty', action='store_true',
                         help='Allow an empty PostgreSQL database for a new installation (stable only)')
     args = parser.parse_args()
     if args.allow_empty and args.action != 'stable':
         parser.error('--allow-empty is only valid with stable')
     try:
-        tag = commit_tag()
-        if args.action == 'stable':
+        if args.action == 'stop-canary':
+            stop_canary()
+        elif args.action == 'stable':
+            tag = commit_tag()
             deploy_stable(tag, allow_empty=args.allow_empty)
         elif args.action == 'canary':
-            deploy_canary(tag)
+            deploy_canary(commit_tag())
         else:
-            promote(tag)
+            promote(commit_tag())
     except (ReleaseError, subprocess.CalledProcessError) as exc:
         print(f'Release stopped: {exc}', file=sys.stderr)
         return 1

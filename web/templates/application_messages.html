@@ -20,6 +20,14 @@
         <h1>{{ conversation.fellowship_name }}</h1>
         <p>{{ conversation.lab_name }} · {{ conversation.student_name }} and {{ conversation.faculty_name }}</p>
       </div>
+      {% if calendar_health and calendar_health.status == 'reconnect_required' %}
+      <p role="alert">Google Calendar access expired. <a href="{{ url_for('calendar_connect') }}">Reconnect your calendar</a> to continue scheduling.</p>
+      {% elif calendar_health and calendar_health.status == 'temporary_error' %}
+      <p role="status">Google Calendar could not be checked recently. The assistant will retry.</p>
+      {% endif %}
+      {% if cancellation_job and cancellation_job.status == 'failed' %}
+      <p role="alert">Google has not confirmed the interview cancellation. Open the cancellation below and retry it.</p>
+      {% endif %}
       <section class="message-interview-status" aria-labelledby="interview-status-heading">
         <div>
           <span class="assistant-eyebrow">Interview</span>
@@ -127,7 +135,7 @@
       </form>
       {% endif %}
       {% if current_user.role == 'faculty' and conversation.status not in ('accepted', 'rejected') %}
-      <details class="assistant-manual assistant-advanced" id="schedule-interview" {% if calendar_form.get('instruction') or calendar_preview or calendar_error %}open{% endif %}>
+      <details class="assistant-manual assistant-advanced" id="schedule-interview" {% if calendar_form.get('instruction') or calendar_preview or calendar_error or calendar_preview_status %}open{% endif %}>
         <summary>Propose interview times</summary>
       <section class="interview-panel schedule-assistant" aria-label="Schedule an interview">
         <p class="requested-duration" role="status"></p>
@@ -172,6 +180,7 @@
           {% if calendar_error %}<p class="interview-inline-error" id="interview-error" role="alert">{{ calendar_error }}</p>{% endif %}
           <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}" {% if calendar_error %}aria-describedby="interview-error"{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="assistant_duration" value="{{ calendar_form.get('assistant_duration', '') }}" />
             {% if student_availability_note %}
             <div class="assistant-student-note">
               <strong>Student availability from Messages</strong>
@@ -183,18 +192,13 @@
             {% if calendar_ai_available %}
             <div class="assistant-prompt">
               <label for="interview-instruction">What interview times should I find?</label>
-              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week for a 30-minute interview">{{ calendar_form.get('instruction', '') }}</textarea>
+              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week">{{ calendar_form.get('instruction', '') }}</textarea>
               <p>“Next week” searches from today through seven days from today. Add “starting December 15” to skip earlier days. Leave this blank to search the next seven days.</p>
             </div>
             {% else %}
             <p class="assistant-no-ai">AI scheduling requests need a Gemini API key. You can still search your Google Calendar by date.</p>
             {% endif %}
             <div class="assistant-controls">
-              <label>Interview length
-                <select name="duration">
-                  {% for minutes in (15, 30, 45, 60) %}<option value="{{ minutes }}" {% if calendar_form.get('duration', '30')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}
-                </select>
-              </label>
               <label>Number of times
                 <select name="slot_count">
                   {% for count in range(1, 11) %}<option value="{{ count }}" {% if calendar_form.get('slot_count', '3')|string == count|string %}selected{% endif %}>{{ count }}</option>{% endfor %}
@@ -209,6 +213,7 @@
                 </select>
               </label>
             </div>
+            <p class="assistant-zone-note">Interview length: <span data-interview-duration>{{ interview_duration }}</span> minutes. The latest length in your message or request takes priority; otherwise the default is 30 minutes.</p>
             <p class="assistant-zone-note">Suggested times use this time zone, which may differ from the time zone shown in Google Calendar.</p>
             <details class="assistant-manual" {% if calendar_form.get('start_date') or calendar_form.get('end_date') or not calendar_ai_available %}open{% endif %}>
               <summary>Choose exact dates instead</summary>
@@ -220,12 +225,16 @@
             </details>
             <button type="submit" class="btn btn--primary assistant-find">Find available times</button>
           </form>
+          {% if calendar_preview_status in ('pending', 'processing') %}
+          <p role="status">Finding available interview times. This page will update when the draft is ready.</p>
+          {% endif %}
           {% if calendar_preview %}
           <div class="interview-preview" id="interview-preview" role="status">
             <span class="assistant-eyebrow">Availability checked</span>
             <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
             {% if calendar_preview.get('availability_sources') %}<p><strong>Availability checked:</strong> {{ calendar_preview.availability_sources }}.</p>{% endif %}
             {% if calendar_preview.slots|length < calendar_preview.get('slot_count', calendar_preview.slots|length) %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. {% if calendar_preview.get('availability_windows') %}Ask the student for more availability.{% else %}Choose more dates to find additional times.{% endif %}</p>{% endif %}
+            {% if calendar_preview.get('outside_standard_hours_count') %}<p>{{ calendar_preview.outside_standard_hours_count }} proposed time{% if calendar_preview.outside_standard_hours_count != 1 %}s{% endif %} fall outside weekday 9 AM–5 PM hours because the student offered those hours. Confirm they work for you before sending.</p>{% endif %}
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
             {% if calendar_preview.get('availability_windows') %}
             <h4>Interpreted student availability</h4>
@@ -248,7 +257,14 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <label for="interview-draft">Message to student</label>
               <textarea id="interview-draft" name="body" rows="8" maxlength="5000" required>{{ calendar_preview.draft }}</textarea>
+              {% if calendar_preview_send_job and calendar_preview_send_job.status in ('pending', 'running') %}
+              <p role="status">Checking availability and sending the offer.</p>
+              {% elif calendar_preview_send_job and calendar_preview_send_job.status == 'failed' %}
+              <p role="alert">{{ calendar_preview_send_job.last_error }}</p>
+              <button type="submit" class="btn btn--primary">Retry sending offer</button>
+              {% else %}
               <button type="submit" class="btn btn--primary">Send interview offer</button>
+              {% endif %}
             </form>
           </div>
           {% endif %}
@@ -309,12 +325,13 @@
             {% if assistant_request and assistant_request.status == 'waiting_student' and not student_calendar_connected %}<p>Waiting for the student to connect. The assistant will propose times automatically when they do.</p>{% endif %}
             <form method="post" action="{{ url_for('setup_interview_assistant', application_id=conversation.application_id) }}" class="interview-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <input type="hidden" name="assistant_duration" value="" />
               <div class="assistant-controls">
-                <label>Interview length <select name="duration">{% for minutes in (15,30,45,60) %}<option value="{{ minutes }}" {% if (assistant_request.plan.duration if assistant_request else 30) == minutes %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}</select></label>
                 <label>Number of options <select name="slot_count">{% for count in range(1,6) %}<option value="{{ count }}" {% if (assistant_request.plan.slot_count if assistant_request else 3) == count %}selected{% endif %}>{{ count }}</option>{% endfor %}</select></label>
                 <label>Search window <select name="days_ahead"><option value="7" {% if (assistant_request.plan.days_ahead if assistant_request else 7) == 7 %}selected{% endif %}>Next 7 days</option><option value="14" {% if assistant_request and assistant_request.plan.days_ahead == 14 %}selected{% endif %}>Next 14 days</option></select></label>
                 <label>Time zone <select name="zone_name">{% for zone,label in [('America/New_York','Eastern'),('America/Chicago','Central'),('America/Denver','Mountain'),('America/Los_Angeles','Pacific')] %}<option value="{{ zone }}" {% if (assistant_request.plan.zone_name if assistant_request else 'America/New_York') == zone %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
               </div>
+              <p class="assistant-zone-note">Interview length: <span data-interview-duration>{{ interview_duration }}</span> minutes, based on your recent message when one states a length.</p>
               <p>After the student connects, the assistant checks both calendars and proposes times. Use the form above when you want to review an invitation before sending it.</p>
               <button class="btn btn--primary" type="submit">{{ 'Update preferences' if assistant_request and assistant_request.status == 'waiting_student' else 'Start guided scheduling' }}</button>
             </form>
@@ -333,10 +350,6 @@
       <section id="interview-offers" tabindex="-1" class="interview-panel" aria-label="Interview offers">
         <p class="requested-duration" role="status"></p>
         <h2>Interview times</h2>
-        {% if calendar_sync_error %}<p role="alert">{{ calendar_sync_error }}</p>{% endif %}
-        {% if calendar_availability_error and current_user.role == 'student' %}
-        <p>Live calendar availability could not be checked right now. Please try again later or ask the faculty member for new times.</p>
-        {% endif %}
         {% for offer in interview_offers %}
         <div class="interview-offer">
           {% if conversation.status in ('accepted', 'rejected') and offer.status in ('offered', 'booking') %}
@@ -384,6 +397,9 @@
             </div>
           {% elif offer.status == 'booking' %}
             <strong>Booking in progress</strong>
+            {% if booking_jobs.get(offer.offer_id) and booking_jobs[offer.offer_id].status == 'failed' %}
+            <p role="alert">{{ booking_jobs[offer.offer_id].last_error }} Please contact faculty if the Google event needs review.</p>
+            {% endif %}
             {% if current_user.role == 'student' and conversation.status not in ('accepted', 'rejected')
                   and offer.booking_started_at and calendar_now_epoch - offer.booking_started_at >= 60 %}
             <form method="post" action="{{ url_for('book_interview_slot', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
@@ -403,13 +419,15 @@
             <p>{% if current_user.role == 'faculty' %}The student could not use these times. You can propose new options below.{% else %}You asked the faculty member for new times.{% endif %}</p>
           {% else %}
             <strong>Available choices</strong>
+            {% if booking_jobs.get(offer.offer_id) and booking_jobs[offer.offer_id].status == 'failed' %}
+            <p role="alert">{{ booking_jobs[offer.offer_id].last_error }} Choose another time or ask faculty for new options.</p>
+            {% endif %}
             {% if offer.expires_at %}<p>Choose by {{ format_calendar_expiry(offer.expires_at, offer.zone_name) }}.</p>{% endif %}
             {% if current_user.role == 'faculty' %}<p>Waiting for the student to choose a time or ask for new options.</p>{% endif %}
             {% for slot in offer.slots %}
             <div class="interview-choice">
               <span>{{ format_calendar_slot(slot, offer.zone_name) }}</span>
               {% if slot.start <= calendar_now %}<span>Time passed</span>
-              {% elif current_user.role == 'student' and offer.available_slots is defined and not offer.available_slots[loop.index0] %}<span>No longer available</span>
               {% elif current_user.role == 'student' and conversation.status not in ('accepted', 'rejected') %}
               <form method="post" action="{{ url_for('book_interview_slot', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -437,6 +455,9 @@
       {% endif %}
     </main>
     <script defer src="{{ url_for('static', filename='message_assistant.js') }}"></script>
+    {% if calendar_preview_status in ('pending', 'processing') or (calendar_preview_send_job and calendar_preview_send_job.status in ('pending', 'running')) %}
+    <script>setTimeout(function () { if (document.visibilityState === 'visible') location.reload(); }, 3000);</script>
+    {% endif %}
     {% if calendar_preview %}
     <script>
       window.addEventListener('load', function () {

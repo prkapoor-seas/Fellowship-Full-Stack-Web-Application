@@ -12,7 +12,7 @@ import secrets
 import hmac
 import logging
 from datetime import date, datetime, time, timedelta, timezone
-from urllib.parse import urlencode
+from urllib.parse import urlencode, quote
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import pymupdf
@@ -53,6 +53,7 @@ import calendar_agent
 import calendar_store
 import calendar_assistant
 import message_assistant
+import background_jobs
 from bs4 import BeautifulSoup
 from resume_insights_chain import (
     AI_PROMPT_VERSION,
@@ -460,22 +461,25 @@ def decide_application(application_id):
                             if offer['status'] in ('booked', 'cancel_pending')), None)
             if meeting and calendar_store.begin_cancellation(
                     application_id, meeting['offer_id'], current_user.net_id):
-                error = _sync_calendar_meeting(
-                    conversation, calendar_store.offers_for_application(
-                        application_id, current_user.net_id))
-                if error:
-                    flash(error + ' Interview cancellation is pending. Retry it in Messages.',
-                          'warning')
-                else:
-                    flash('The booked interview was cancelled in Google Calendar.', 'success')
+                background_jobs.enqueue(
+                    f'calendar_cancel:{meeting["offer_id"]}', 'calendar_cancel',
+                    {'application_id': application_id, 'offer_id': meeting['offer_id'],
+                     'faculty_net_id': current_user.net_id})
+                flash('Interview cancellation queued. Its status is shown in Messages.', 'success')
+            booking = next((offer for offer in offers or []
+                            if offer['status'] == 'booking'), None)
+            if booking:
+                key = f'calendar_book:{booking["offer_id"]}'
+                if not background_jobs.retry(key):
+                    background_jobs.enqueue(key, 'calendar_book',
+                                            {'application_id': application_id,
+                                             'offer_id': booking['offer_id']})
+                flash('The pending booking will be checked and cancelled.', 'success')
         if decision == 'accepted' and application and application['status'] != 'accepted':
-            if send_acceptance_email(application):
-                flash("The student was notified by email.", "success")
-            else:
-                flash(
-                    "The application was accepted, but the email notification could not be sent.",
-                    "warning"
-                )
+            background_jobs.enqueue(
+                f'acceptance_email:{application_id}', 'acceptance_email',
+                {'application_id': application_id, 'faculty_net_id': current_user.net_id})
+            flash('Acceptance email queued for delivery.', 'success')
     else:
         flash("Application not found or you do not have permission to update it.", "danger")
 
@@ -491,10 +495,13 @@ def notify_application_acceptance(application_id):
         flash("Application not found or you do not have permission to notify it.", "danger")
     elif application['status'] != 'accepted':
         flash("Only accepted applicants can receive an acceptance notification.", "warning")
-    elif send_acceptance_email(application):
-        flash("The acceptance email was sent.", "success")
     else:
-        flash("The acceptance email could not be sent. Check the server email configuration.", "warning")
+        key = f'acceptance_email:{application_id}'
+        if not background_jobs.retry(key):
+            background_jobs.enqueue(key, 'acceptance_email',
+                                    {'application_id': application_id,
+                                     'faculty_net_id': current_user.net_id})
+        flash('Acceptance email queued if it has not already been sent.', 'success')
 
     return redirect(url_for('faculty_all_applicants'))
 
@@ -760,10 +767,31 @@ def _latest_student_availability_note(conversation):
             if len(relevant) > 1 else (relevant[0] if relevant else ''))
 
 
+def _preferred_interview_duration(conversation, instruction='',
+                                  suggested_duration=None, fallback=30):
+    """Use an explicit request, then the latest faculty message about length."""
+    requested = calendar_agent.interview_minutes_in_text(instruction)
+    if requested:
+        return requested
+    if str(suggested_duration) in ('15', '30', '45', '60'):
+        return int(suggested_duration)
+    from_messages = calendar_agent.faculty_interview_minutes(conversation)
+    if from_messages:
+        return from_messages
+    return int(fallback) if str(fallback) in ('15', '30', '45', '60') else 30
+
+
 @app.route('/messages')
 @role_required('student', 'faculty')
 def messages_inbox():
-    return render_template('messages_inbox.html', conversations=get_message_inbox(current_user.net_id))
+    pending = calendar_store.pending_cancellations_for_user(current_user.net_id)
+    for item in pending:
+        item['job'] = (background_jobs.status(f'calendar_reschedule:{item["offer_id"]}')
+                       or background_jobs.status(f'calendar_cancel:{item["offer_id"]}'))
+    return render_template('messages_inbox.html',
+                           conversations=get_message_inbox(current_user.net_id),
+                           calendar_health=calendar_store.connection_health(current_user.net_id),
+                           pending_cancellations=pending)
 
 
 @app.route('/messages/<int:application_id>', methods=['GET', 'POST'])
@@ -886,6 +914,26 @@ def _sync_calendar_meeting(conversation, offers):
     return None
 
 
+def _queue_calendar_proposal(application_id, user_net_id):
+    conversation = get_application_conversation(application_id, user_net_id)
+    if not conversation:
+        return 'Conversation not found.'
+    if not calendar_store.assistant_request(application_id, user_net_id):
+        return 'No scheduling request is ready.'
+    if (calendar_store.connection_health(conversation['student_net_id']) or {}).get('status') == 'reconnect_required':
+        return 'Waiting for the student to reconnect Google Calendar.'
+    if (calendar_store.connection_health(conversation['faculty_net_id']) or {}).get('status') == 'reconnect_required':
+        return 'Faculty must reconnect Google Calendar first.'
+    if not calendar_store.get_connection(conversation['student_net_id']):
+        return 'Waiting for the student to connect Google Calendar.'
+    if not calendar_store.get_connection(conversation['faculty_net_id']):
+        return 'Faculty must connect Google Calendar first.'
+    background_jobs.enqueue(f'calendar_propose:{application_id}:{uuid.uuid4().hex}',
+                            'calendar_propose',
+                            {'application_id': application_id, 'user_net_id': user_net_id})
+    return None
+
+
 @app.route('/messages/<int:application_id>/interviews/<offer_id>/cancel', methods=['POST'])
 @role_required('student', 'faculty')
 def cancel_interview(application_id, offer_id):
@@ -899,11 +947,12 @@ def cancel_interview(application_id, offer_id):
         return redirect(url_for('application_messages', application_id=application_id))
     conversation = get_application_conversation(application_id, current_user.net_id)
     offers = calendar_store.offers_for_application(application_id, current_user.net_id)
-    error = _sync_calendar_meeting(conversation, offers)
-    if error:
-        flash(error + ' Cancellation is pending; retry when Google Calendar is available.', 'warning')
-    else:
-        flash('Interview cancelled. Faculty can propose new times.', 'success')
+    key = f'calendar_cancel:{offer_id}'
+    if not background_jobs.retry(key):
+        background_jobs.enqueue(key, 'calendar_cancel',
+                                {'application_id': application_id, 'offer_id': offer_id,
+                                 'faculty_net_id': conversation['faculty_net_id']})
+    flash('Interview cancellation queued. Check this conversation for its status.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 
@@ -916,39 +965,37 @@ def refresh_interview_calendar(application_id):
     if conversation is None:
         return 'Conversation not found', 404
     offers = calendar_store.offers_for_application(application_id, current_user.net_id)
-    error = _sync_calendar_meeting(conversation, offers)
-    if error:
-        flash(error, 'warning')
-    elif calendar_store.scheduling_state(offers) in ('booked', 'cancel_pending'):
-        flash('Calendar status checked.', 'success')
+    background_jobs.enqueue(f'calendar_reconcile:{application_id}:{uuid.uuid4().hex}',
+                            'calendar_reconcile',
+                            {'application_id': application_id,
+                             'faculty_net_id': conversation['faculty_net_id']})
+    flash('Calendar status check queued.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 
 def _render_application_messages(conversation, preview=None, calendar_form=None,
                                  calendar_error=None):
+    preview_status = None
+    preview_send_job = None
     if preview is None and current_user.role == 'faculty':
-        stored = session.get('interview_preview')
-        if (stored and stored.get('application_id') == conversation['application_id']
-                and stored.get('faculty_net_id') == current_user.net_id
-                and datetime.now(timezone.utc).timestamp() - stored.get('created_at', 0) <= 900):
-            preview = stored
+        stored_preview = calendar_store.get_preview(conversation['application_id'],
+                                                    current_user.net_id)
+        if (stored_preview and datetime.now(timezone.utc).timestamp()
+                - stored_preview['created_at_epoch'] <= 900):
+            preview_status = stored_preview['status']
+            calendar_form = calendar_form or stored_preview['form']
+            if preview_status == 'ready':
+                preview = stored_preview['result']
+                preview_send_job = background_jobs.status(
+                    f'calendar_send_offer:{stored_preview["generation"]}')
+            elif preview_status == 'failed':
+                calendar_error = stored_preview['error_text']
     offers = calendar_store.offers_for_application(
         conversation['application_id'], current_user.net_id)
-    sync_error = _sync_calendar_meeting(conversation, offers)
-    if not sync_error:
-        offers = calendar_store.offers_for_application(
-            conversation['application_id'], current_user.net_id)
-        conversation = (get_application_conversation(conversation['application_id'],
-                                                     current_user.net_id) or conversation)
     scheduling_state = calendar_store.scheduling_state(offers)
     if scheduling_state != 'ready' and current_user.role == 'faculty':
         preview = None
-        session.pop('interview_preview', None)
-    availability_error = False
-    if (current_user.role == 'student' and conversation['status'] not in ('accepted', 'rejected')
-            and offers):
-        availability_error = _refresh_offer_availability(
-            offers, conversation['faculty_net_id'])
+        preview_status = None
     encrypted = calendar_store.get_connection(current_user.net_id)
     connected = bool(encrypted and calendar_agent.connection_readable(encrypted))
     student_encrypted = calendar_store.get_connection(conversation['student_net_id'])
@@ -956,56 +1003,43 @@ def _render_application_messages(conversation, preview=None, calendar_form=None,
                              calendar_agent.connection_readable(student_encrypted))
     assistant_request = calendar_store.assistant_request(
         conversation['application_id'], current_user.net_id)
+    pending_offer = next((o for o in offers or [] if o['status'] == 'cancel_pending'), None)
+    cancellation_job = None
+    if pending_offer:
+        cancellation_job = (
+            background_jobs.status(f'calendar_reschedule:{pending_offer["offer_id"]}')
+            or background_jobs.status(f'calendar_cancel:{pending_offer["offer_id"]}'))
+    booking_jobs = {o['offer_id']: background_jobs.status(f'calendar_book:{o["offer_id"]}')
+                    for o in offers or [] if o['status'] in ('booking', 'offered')}
     return render_template('application_messages.html', conversation=conversation,
                            csrf_token=_message_csrf_token(), interview_offers=offers,
                            calendar_connected=connected,
+                           calendar_health=calendar_store.connection_health(current_user.net_id),
+                           cancellation_job=cancellation_job,
+                           booking_jobs=booking_jobs,
                            student_calendar_connected=student_connected,
                            assistant_request=assistant_request,
-                           calendar_availability_error=availability_error,
-                           calendar_sync_error=sync_error,
                            calendar_reconnect_required=bool(encrypted and not connected),
                            calendar_configured=calendar_agent.configured(),
                            calendar_preview=preview,
+                           calendar_preview_status=preview_status,
+                           calendar_preview_send_job=preview_send_job,
                            calendar_scheduling_state=scheduling_state,
                            student_availability_note=(
                                _latest_student_availability_note(conversation)
                                if scheduling_state == 'ready' else ''),
                            calendar_form=calendar_form or {},
+                           interview_duration=_preferred_interview_duration(
+                               conversation, (calendar_form or {}).get('instruction', ''),
+                               (calendar_form or {}).get('assistant_duration'),
+                               fallback=(assistant_request['plan']['duration']
+                                         if assistant_request else 30)),
                            calendar_error=calendar_error,
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
                            calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
                            format_calendar_slot=calendar_agent.format_slot,
                            format_calendar_expiry=calendar_agent.format_expiry)
-
-
-def _refresh_offer_availability(offers, faculty_net_id):
-    """Hide student choices that are now Busy; booking still rechecks them."""
-    open_offers = [offer for offer in offers if offer['status'] == 'offered']
-    if not open_offers:
-        return False
-    slots = [slot for offer in open_offers for slot in offer['slots']]
-    for offer in open_offers:
-        offer['available_slots'] = [False] * len(offer['slots'])
-    if not slots:
-        return True
-    try:
-        busy = calendar_assistant.shared_busy(
-            faculty_net_id, current_user.net_id,
-            min(datetime.fromisoformat(slot['start']) for slot in slots),
-            max(datetime.fromisoformat(slot['end']) for slot in slots), timeout=6)
-        now = datetime.now(timezone.utc)
-        for offer in open_offers:
-            offer['available_slots'] = [
-                datetime.fromisoformat(slot['start']) > now
-                and not any(datetime.fromisoformat(slot['start']) < busy_end
-                            and datetime.fromisoformat(slot['end']) > busy_start
-                            for busy_start, busy_end in busy)
-                for slot in offer['slots']
-            ]
-    except (calendar_agent.CalendarError, ValueError):
-        return True
-    return False
 
 
 @app.route('/calendar/connect')
@@ -1060,8 +1094,7 @@ def calendar_callback():
     else:
         flash('Google Calendar connected. Only Busy time is used to find shared slots.', 'success')
         if application_id:
-            error = calendar_assistant.propose_for_participant(
-                application_id, current_user.net_id)
+            error = _queue_calendar_proposal(application_id, current_user.net_id)
             if error and not error.startswith('No scheduling request'):
                 flash(error, 'warning')
     return redirect(destination)
@@ -1092,7 +1125,14 @@ def setup_interview_assistant(application_id):
         flash('Connect Google Calendar before enabling the assistant.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
     try:
-        plan = calendar_assistant.validate_plan(request.form)
+        previous = calendar_store.assistant_request(application_id, current_user.net_id)
+        duration = _preferred_interview_duration(
+            conversation, suggested_duration=request.form.get('assistant_duration'),
+            fallback=previous['plan']['duration'] if previous else 30)
+        plan = calendar_assistant.validate_plan({**request.form, 'duration': duration})
+        plan['duration_context_message_id'] = max(
+            (message['message_id'] for message in conversation['messages']
+             if message['sender_net_id'] == conversation['faculty_net_id']), default=0)
     except calendar_agent.CalendarError as error:
         flash(str(error), 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
@@ -1102,8 +1142,8 @@ def setup_interview_assistant(application_id):
     if result is False:
         flash('A current interview or closed application prevents a new proposal.', 'warning')
     else:
-        error = calendar_assistant.propose_for_participant(application_id, current_user.net_id)
-        flash(error or 'Assistant proposed shared times to the student.',
+        error = _queue_calendar_proposal(application_id, current_user.net_id)
+        flash(error or 'Assistant is finding shared interview times.',
               'warning' if error and 'Waiting for the student' not in error else 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
@@ -1123,8 +1163,9 @@ def continue_interview_assistant(application_id):
     if request_state['status'] == 'offered':
         calendar_store.save_assistant_request(
             application_id, current_user.net_id, request_state['plan'])
-    error = calendar_assistant.propose_for_participant(application_id, current_user.net_id)
-    flash(error or 'Shared interview times proposed.', 'warning' if error else 'success')
+    error = _queue_calendar_proposal(application_id, current_user.net_id)
+    flash(error or 'Assistant is finding shared interview times.',
+          'warning' if error and 'Waiting for the student' not in error else 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 
@@ -1142,12 +1183,8 @@ def reschedule_interview(application_id, offer_id):
     if claim is False:
         flash('This interview is no longer booked.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
-    offers = calendar_store.offers_for_application(application_id, current_user.net_id)
-    error = _sync_calendar_meeting(conversation, offers)
-    if error:
-        flash(error + ' Retry rescheduling when Google Calendar is available.', 'warning')
-        return redirect(url_for('application_messages', application_id=application_id))
     current_request = calendar_store.assistant_request(application_id, current_user.net_id)
+    offers = calendar_store.offers_for_application(application_id, current_user.net_id)
     plan = (current_request['plan'] if current_request else {
         'duration': int((datetime.fromisoformat(claim['slot']['end'])
                          - datetime.fromisoformat(claim['slot']['start'])).total_seconds() // 60),
@@ -1155,13 +1192,11 @@ def reschedule_interview(application_id, offer_id):
         'zone_name': next((offer['zone_name'] for offer in offers
                            if offer['offer_id'] == offer_id), 'America/New_York'),
     })
-    result = calendar_store.save_assistant_request(application_id, current_user.net_id, plan)
-    if result is False:
-        flash('The meeting was cancelled, but this application cannot schedule another.', 'warning')
-    else:
-        error = calendar_assistant.propose_for_participant(application_id, current_user.net_id)
-        flash(error or 'The previous meeting was cancelled and new times were proposed.',
-              'warning' if error and 'Waiting for the student' not in error else 'success')
+    background_jobs.enqueue(f'calendar_reschedule:{offer_id}', 'calendar_reschedule',
+                            {'application_id': application_id,
+                             'faculty_net_id': conversation['faculty_net_id'],
+                             'plan': plan})
+    flash('Rescheduling queued. New times will appear in Messages.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 
@@ -1185,25 +1220,51 @@ def preview_interview_offer(application_id):
     if not encrypted:
         flash('Connect Google Calendar first.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
-    session.pop('interview_preview', None)
-    start_date = request.form.get('start_date', '')
-    end_date = request.form.get('end_date', '')
-    duration = request.form.get('duration', '30')
-    slot_count = request.form.get('slot_count', '3')
-    zone_name = request.form.get('zone_name', 'America/New_York')
-    instruction = request.form.get('instruction', '')[:500]
+    form = {key: request.form.get(key, '') for key in (
+        'start_date', 'end_date', 'slot_count', 'zone_name',
+        'instruction', 'analyze_student_note', 'assistant_duration')}
+    form['instruction'] = form['instruction'][:500]
+    form['duration'] = str(_preferred_interview_duration(
+        conversation, form['instruction'], form['assistant_duration']))
+    generation = calendar_store.request_preview(application_id, current_user.net_id, form)
+    if not generation:
+        flash('An interview offer is already active.', 'warning')
+        return redirect(url_for('application_messages', application_id=application_id))
+    background_jobs.enqueue(f'calendar_preview:{generation}', 'calendar_preview',
+                            {'application_id': application_id,
+                             'faculty_net_id': current_user.net_id,
+                             'generation': generation})
+    flash('Finding available interview times. This page will update shortly.', 'success')
+    return redirect(url_for('application_messages', application_id=application_id))
+
+
+def build_interview_preview(application_id, faculty_net_id, form):
+    """Build a faculty-only draft in the worker, with fresh Google availability."""
+    conversation = get_application_conversation(application_id, faculty_net_id)
+    if not conversation or conversation['faculty_net_id'] != faculty_net_id:
+        raise calendar_agent.CalendarError('Conversation not found.')
+    if conversation['status'] in ('accepted', 'rejected'):
+        raise calendar_agent.CalendarError('This application is closed.')
+    if calendar_store.scheduling_state(
+            calendar_store.offers_for_application(application_id, faculty_net_id)) != 'ready':
+        raise calendar_agent.CalendarError('Another interview offer is already active.')
+    start_date = form.get('start_date', '')
+    end_date = form.get('end_date', '')
+    duration = _preferred_interview_duration(
+        conversation, form.get('instruction', ''), form.get('assistant_duration'),
+        fallback=form.get('duration') or 30)
+    slot_count = form.get('slot_count') or '3'
+    zone_name = form.get('zone_name') or 'America/New_York'
+    instruction = (form.get('instruction') or '')[:500]
     note = _latest_student_availability_note(conversation)
     mentions_student_availability = bool(re.search(
         r'\bstudent(?:.s)? (?:provided |stated |suggested )?'
         r'(?:availability|message|reply|times)\b',
         instruction, re.IGNORECASE))
-    analyze_student_note = (request.form.get('analyze_student_note') == '1'
+    analyze_student_note = (form.get('analyze_student_note') == '1'
                             or (bool(note) and bool(instruction)
                                 and not start_date and not end_date)
                             or (mentions_student_availability and bool(note)))
-    calendar_form = {'start_date': start_date, 'end_date': end_date,
-                     'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
-                     'instruction': instruction}
     try:
         if zone_name not in calendar_agent.SCHEDULING_ZONES:
             raise calendar_agent.CalendarError('Choose a supported US time zone for interviews.')
@@ -1224,7 +1285,7 @@ def preview_interview_offer(application_id):
                 raise calendar_agent.CalendarError('AI availability analysis is unavailable.')
             local_today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
             plan_cache_key = _calendar_cache_key('calendar_student_availability', {
-                'faculty_net_id': current_user.net_id, 'application_id': application_id,
+                'faculty_net_id': faculty_net_id, 'application_id': application_id,
                 'note': note, 'zone_name': zone_name, 'local_today': local_today,
             })
             cached_plan = get_cached_ai_result(plan_cache_key)
@@ -1233,7 +1294,7 @@ def preview_interview_offer(application_id):
                 availability_windows = cached_plan['windows']
             else:
                 use_ai, retry_after = consume_ai_rate_limit(
-                    current_user.net_id, 'calendar_offer_draft',
+                    faculty_net_id, 'calendar_offer_draft',
                     *AI_RATE_LIMITS['calendar_offer_draft'])
                 if not use_ai:
                     minutes = max(1, (retry_after + 59) // 60)
@@ -1242,24 +1303,17 @@ def preview_interview_offer(application_id):
                 analyzed_zone, availability_windows = calendar_agent.analyze_student_availability(
                     note, zone_name)
                 cache_ai_result(plan_cache_key, 'calendar_student_availability',
-                                current_user.net_id, {
+                                faculty_net_id, {
                                     'zone_name': analyzed_zone,
                                     'windows': availability_windows,
                                 })
             zone_name = analyzed_zone
-            calendar_form['zone_name'] = zone_name
             availability_windows = calendar_agent.validate_student_windows(
                 availability_windows, zone_name)
-            duration_match = re.search(r'\b(15|30|45|60)\s*(?:minutes?|mins?)\b',
-                                       instruction, re.IGNORECASE)
-            if duration_match:
-                duration = int(duration_match.group(1))
             count_match = re.search(r'\b(\d+)\s+(?:interview\s+)?'
                                     r'(?:slots?|times?|options?)\b', instruction, re.IGNORECASE)
             if count_match:
                 slot_count = calendar_agent.validate_slot_count(count_match.group(1))
-            calendar_form['duration'] = duration
-            calendar_form['slot_count'] = slot_count
             local_today = datetime.now(ZoneInfo(zone_name)).date()
             requested_start = calendar_agent.requested_start_date(instruction, local_today)
             requested_end = (local_today + timedelta(days=7)
@@ -1282,7 +1336,7 @@ def preview_interview_offer(application_id):
             except ZoneInfoNotFoundError as exc:
                 raise calendar_agent.CalendarError('Choose a valid time zone.') from exc
             plan_cache_key = _calendar_cache_key('calendar_plan', {
-                'faculty_net_id': current_user.net_id,
+                'faculty_net_id': faculty_net_id,
                 'instruction': instruction,
                 'zone_name': zone_name,
                 'default_duration': duration,
@@ -1297,7 +1351,7 @@ def preview_interview_offer(application_id):
                 slot_count = cached_plan['slot_count']
             else:
                 use_ai, retry_after = consume_ai_rate_limit(
-                    current_user.net_id, 'calendar_offer_draft',
+                    faculty_net_id, 'calendar_offer_draft',
                     *AI_RATE_LIMITS['calendar_offer_draft'])
                 if not use_ai:
                     minutes = max(1, (retry_after + 59) // 60)
@@ -1306,12 +1360,14 @@ def preview_interview_offer(application_id):
                         'or choose exact dates below.')
                 start_date, end_date, duration, slot_count = calendar_agent.interpret_request(
                     instruction, zone_name, duration, slot_count)
-                cache_ai_result(plan_cache_key, 'calendar_plan', current_user.net_id, {
+                duration = _preferred_interview_duration(
+                    conversation, instruction, form.get('assistant_duration'), fallback=duration)
+                cache_ai_result(plan_cache_key, 'calendar_plan', faculty_net_id, {
                     'start_date': start_date, 'end_date': end_date, 'duration': duration,
                     'slot_count': slot_count,
                 })
-            calendar_form['duration'] = duration
-            calendar_form['slot_count'] = slot_count
+            duration = _preferred_interview_duration(
+                conversation, instruction, form.get('assistant_duration'), fallback=duration)
         elif not start_date and not end_date:
             try:
                 first = datetime.now(ZoneInfo(zone_name)).date() + timedelta(days=1)
@@ -1335,7 +1391,7 @@ def preview_interview_offer(application_id):
         begin = datetime.combine(date.fromisoformat(start_date), time.min, zone).astimezone(timezone.utc)
         end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
         busy = calendar_assistant.shared_busy(
-            current_user.net_id, conversation['student_net_id'], begin, end)
+            faculty_net_id, conversation['student_net_id'], begin, end)
         busy.extend(calendar_agent.unavailable_intervals_in_request(
             instruction, start_date, end_date, zone_name))
         if availability_windows is not None:
@@ -1354,7 +1410,7 @@ def preview_interview_offer(application_id):
         draft_cache_key = None
         if plan_cache_key and availability_windows is None:
             draft_cache_key = _calendar_cache_key('calendar_message', {
-                'faculty_net_id': current_user.net_id,
+                'faculty_net_id': faculty_net_id,
                 'application_id': application_id,
                 'fellowship_name': conversation['fellowship_name'],
                 'instruction': instruction,
@@ -1373,14 +1429,19 @@ def preview_interview_offer(application_id):
             draft = calendar_agent.draft_offer(conversation['fellowship_name'], slots,
                                                zone_name, duration, instruction, use_ai=use_ai)
             if draft_cache_key and use_ai:
-                cache_ai_result(draft_cache_key, 'calendar_message', current_user.net_id,
+                cache_ai_result(draft_cache_key, 'calendar_message', faculty_net_id,
                                 {'draft': draft})
-    except calendar_agent.CalendarError as error:
-        return _render_application_messages(conversation, calendar_form=calendar_form,
-                                            calendar_error=str(error))
-    session['interview_preview'] = {'application_id': application_id,
-                                    'faculty_net_id': current_user.net_id,
+    except calendar_agent.CalendarError:
+        raise
+    return {'application_id': application_id,
+                                    'faculty_net_id': faculty_net_id,
                                     'slots': slots, 'zone_name': zone_name,
+                                    'outside_standard_hours_count': (
+                                        sum(not calendar_agent.standard_interview_hours(
+                                            datetime.fromisoformat(slot['start']),
+                                            datetime.fromisoformat(slot['end']), zone_name)
+                                            for slot in slots)
+                                        if availability_windows is not None else 0),
                                     'created_at': datetime.now(timezone.utc).timestamp(),
                                     'start_date': start_date, 'end_date': end_date,
                                     'duration': duration, 'slot_count': slot_count,
@@ -1395,8 +1456,6 @@ def preview_interview_offer(application_id):
                                         if calendar_store.get_connection(conversation['student_net_id'])
                                         else 'faculty Google Calendar only'),
                                     'draft': draft}
-    return _render_application_messages(conversation, preview=session['interview_preview'],
-                                        calendar_form=calendar_form)
 
 
 @app.route('/messages/<int:application_id>/interviews/send', methods=['POST'])
@@ -1407,51 +1466,34 @@ def send_interview_offer(application_id):
     conversation = get_application_conversation(application_id, current_user.net_id)
     if not conversation or conversation['faculty_net_id'] != current_user.net_id:
         return 'Conversation not found', 404
-    preview = session.get('interview_preview')
+    stored_preview = calendar_store.get_preview(application_id, current_user.net_id)
+    preview = (stored_preview['result'] if stored_preview
+               and stored_preview['status'] == 'ready' else None)
     if (not preview or preview['application_id'] != application_id
             or preview['faculty_net_id'] != current_user.net_id
             or datetime.now(timezone.utc).timestamp() - preview['created_at'] > 900):
         return 'Interview preview expired; generate it again', 400
     if preview['zone_name'] not in calendar_agent.SCHEDULING_ZONES:
-        session.pop('interview_preview', None)
         flash('Choose a supported US time zone and find new interview times.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
     if calendar_store.scheduling_state(
             calendar_store.offers_for_application(application_id, current_user.net_id)) != 'ready':
-        session.pop('interview_preview', None)
         flash('Another interview offer is already open or an interview has been booked.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
     body = request.form.get('body', '').strip()
     if not body or len(body) > 5000:
         return 'Offer message must contain 1 to 5000 characters', 400
-    try:
-        encrypted = calendar_store.get_connection(current_user.net_id)
-        if not encrypted:
-            raise calendar_agent.CalendarError('Connect Google Calendar first.')
-        slots = preview['slots']
-        if any(datetime.fromisoformat(slot['start']) <= datetime.now(timezone.utc)
-               for slot in slots):
-            raise calendar_agent.CalendarError('These interview times have passed. Generate new times.')
-        busy = calendar_assistant.shared_busy(
-            current_user.net_id, conversation['student_net_id'],
-            min(datetime.fromisoformat(slot['start']) for slot in slots),
-            max(datetime.fromisoformat(slot['end']) for slot in slots))
-        if any(datetime.fromisoformat(slot['start']) < busy_end
-               and datetime.fromisoformat(slot['end']) > busy_start
-               for slot in slots for busy_start, busy_end in busy):
-            raise calendar_agent.CalendarError('Availability changed. Generate new interview times.')
-        result = calendar_store.create_offer(application_id, current_user.net_id,
-                                             slots, preview['zone_name'], body)
-    except calendar_agent.CalendarError as error:
-        flash(str(error), 'warning')
-        return redirect(url_for('application_messages', application_id=application_id))
-    if result is None:
-        return 'Conversation not found', 404
-    if result is False:
-        flash('The interview status changed. Reload this conversation before proposing times.', 'warning')
-        return redirect(url_for('application_messages', application_id=application_id))
-    session.pop('interview_preview', None)
-    flash('Interview offer sent to the student and queued for email.', 'success')
+    if not stored_preview or stored_preview['status'] != 'ready':
+        return 'Interview preview expired; generate it again', 400
+    key = f'calendar_send_offer:{stored_preview["generation"]}'
+    if not background_jobs.retry(key):
+        background_jobs.enqueue(key, 'calendar_send_offer',
+                                {'application_id': application_id,
+                                 'faculty_net_id': current_user.net_id,
+                                 'generation': stored_preview['generation'],
+                                 'body': body})
+    flash('Interview offer queued. It will appear in Messages after a final availability check.',
+          'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 
@@ -1490,46 +1532,11 @@ def book_interview_slot(application_id, offer_id):
         return 'Interview offer not found or already booked', 404
     if claim is False:
         return 'Conversation closed', 409
-    event_attempted = False
-    try:
-        encrypted = calendar_store.get_connection(claim['faculty_net_id'])
-        if not encrypted:
-            raise calendar_agent.CalendarError('Faculty calendar is disconnected.')
-        token = calendar_agent.access_token(encrypted)
-        slot = claim['slot']
-        if claim['recovering']:
-            existing = calendar_agent.get_event(token, offer_id)
-            if existing:
-                if not calendar_agent.event_matches(existing, claim['student_email'], slot):
-                    flash('This calendar event needs faculty review before booking can continue.', 'warning')
-                    return redirect(url_for('application_messages', application_id=application_id))
-                calendar_store.finish_booking(offer_id, offer_id)
-                flash('Interview booking confirmed.', 'success')
-                return redirect(url_for('application_messages', application_id=application_id))
-        busy = calendar_agent.busy_periods(
-            token, datetime.fromisoformat(slot['start']),
-            datetime.fromisoformat(slot['end']))
-        student_encrypted = calendar_store.get_connection(current_user.net_id)
-        if student_encrypted:
-            student_token = calendar_agent.access_token(student_encrypted)
-            busy.extend(calendar_agent.busy_periods(
-                student_token, datetime.fromisoformat(slot['start']),
-                datetime.fromisoformat(slot['end'])))
-        if busy or datetime.fromisoformat(slot['start']) <= datetime.now(timezone.utc):
-            raise calendar_agent.CalendarError('That time is no longer available. Ask faculty for new times.')
-        event_id = offer_id  # A stable ID prevents duplicate Google events on retry.
-        event_attempted = True
-        calendar_agent.create_event(token, event_id, claim['student_email'],
-                                    claim['fellowship_name'], slot)
-        calendar_store.finish_booking(offer_id, event_id)
-    except calendar_agent.CalendarError as error:
-        if not event_attempted:
-            calendar_store.release_slot(offer_id)
-            flash(str(error), 'warning')
-        else:
-            flash('Calendar booking could not be confirmed. Wait one minute, then resume the booking.', 'warning')
-    else:
-        flash('Interview booked. Google Calendar will send an invitation.', 'success')
+    key = f'calendar_book:{offer_id}'
+    if not background_jobs.retry(key):
+        background_jobs.enqueue(key, 'calendar_book',
+                                {'application_id': application_id, 'offer_id': offer_id})
+    flash('Booking queued. Confirmation will appear in Messages.', 'success')
     return redirect(url_for('application_messages', application_id=application_id))
 
 
@@ -1624,7 +1631,10 @@ def add_fellowship():
                 ))
 
                 conn.commit()
-                notify_users(fellow_name, class_years)
+                background_jobs.enqueue(f'fellowship_email:{uuid.uuid4().hex}',
+                                        'fellowship_email',
+                                        {'fellowship_name': fellow_name,
+                                         'class_years': class_years})
                 return redirect(url_for('fellowships'))
 
     fellowship_id = _get_faculty_fellowship_id()
@@ -1668,7 +1678,8 @@ def register():
                         VALUES (?, ?, ?, ?)
                     ''',(net_id, stored_class_year, academic_standing, major))
                     conn.commit()
-            send_signup_email(email, first_name)
+            background_jobs.enqueue(f'signup_email:{net_id}', 'signup_email',
+                                    {'email': email, 'first_name': first_name})
             return redirect(url_for('profile'))
     elif role == "Faculty":
         discipline = request.form['discipline']
@@ -1696,7 +1707,8 @@ def register():
                         VALUES (?, ?, ?, ?, ?)
                     ''', (lab_name, lab_description, lab_website, lab_location, net_id))
                     conn.commit()
-            send_signup_email(email, first_name)
+            background_jobs.enqueue(f'signup_email:{net_id}', 'signup_email',
+                                    {'email': email, 'first_name': first_name})
             return redirect(url_for('profile'))
 
 @app.route('/login', methods=['GET', 'POST'])
@@ -1730,7 +1742,8 @@ def forgot_password():
         user = get_user_by_email([email])
 
         if user:
-            send_password_reset_email(email)
+            background_jobs.enqueue(f'password_reset_email:{uuid.uuid4().hex}',
+                                    'password_reset_email', {'email': email})
 
         # Always show success (prevents user enumeration)
         return render_template(
@@ -2015,21 +2028,19 @@ def notify_users(fellow_name, class_years):
     try:
         subscribers = get_notification_subscribers()
         if not subscribers:
-            return
+            return True
 
         emails = [s[1] for s in subscribers if s[1]]
-        print(emails)
         if not emails:
-            return
+            return True
 
         smtp_email = os.environ.get("SMTP_EMAIL")
         smtp_password = os.environ.get("SMTP_PASSWORD")
 
         if not smtp_email or not smtp_password:
-            flash(f"Notification system not configured. Please set SMTP_EMAIL and SMTP_PASSWORD environment variables.", "warning")
-            return
+            return False
 
-        smtp = smtplib.SMTP('smtp.gmail.com', 587)
+        smtp = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
         smtp.ehlo()
         smtp.starttls()
         smtp.login(smtp_email, smtp_password)
@@ -2040,8 +2051,10 @@ def notify_users(fellow_name, class_years):
         msg.attach(MIMEText(text))
         smtp.sendmail(from_addr=smtp_email, to_addrs=emails, msg=msg.as_string())
         smtp.quit()
+        return True
     except Exception as e:
-        print(f"Error notifying users: {e}")
+        app.logger.warning('Fellowship notification delivery failed: %s', type(e).__name__)
+        return False
 
 
 def send_acceptance_email(application):
@@ -2072,7 +2085,7 @@ Please log in to LabsAtYale to view your updated application status. The faculty
     message.attach(MIMEText(body))
 
     try:
-        smtp = smtplib.SMTP('smtp.gmail.com', 587)
+        smtp = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
         smtp.starttls()
         smtp.login(smtp_email, smtp_password)
         smtp.sendmail(smtp_email, recipient, message.as_string())
@@ -2086,6 +2099,8 @@ def send_signup_email(email, first_name):
     try:
         smtp_email = os.environ.get("SMTP_EMAIL")
         smtp_password = os.environ.get("SMTP_PASSWORD")
+        if not smtp_email or not smtp_password:
+            return False
 
         subject = "Welcome to LabsAtYale 🎉"
         body = f"""
@@ -2106,14 +2121,16 @@ If you did not create this account, please contact us immediately.
         msg["Subject"] = subject
         msg.attach(MIMEText(body))
 
-        smtp = smtplib.SMTP("smtp.gmail.com", 587)
+        smtp = smtplib.SMTP("smtp.gmail.com", 587, timeout=10)
         smtp.starttls()
         smtp.login(smtp_email, smtp_password)
         smtp.sendmail(smtp_email, email, msg.as_string())
         smtp.quit()
+        return True
 
     except Exception as e:
-        print(f"Error sending signup email: {e}")
+        app.logger.warning('Signup email delivery failed: %s', type(e).__name__)
+        return False
 
 def generate_reset_token(email):
     s = URLSafeTimedSerializer(current_app.config['SECRET_KEY'])
@@ -2129,10 +2146,15 @@ def verify_reset_token(token, expiration=3600):
 
 def send_password_reset_email(email):
     token = generate_reset_token(email)
-    reset_url = url_for('reset_password', token=token, _external=True)
+    base_url = os.environ.get('APP_BASE_URL')
+    if not base_url:
+        return False
+    reset_url = base_url.rstrip('/') + '/reset/' + quote(token, safe='')
 
     smtp_email = os.environ.get("SMTP_EMAIL")
     smtp_password = os.environ.get("SMTP_PASSWORD")
+    if not smtp_email or not smtp_password:
+        return False
 
     subject = "Reset your LabsAtYale password"
     body = f"""
@@ -2152,11 +2174,16 @@ If you did not request this, you can safely ignore this email.
     msg['Subject'] = subject
     msg.attach(MIMEText(body))
 
-    smtp = smtplib.SMTP('smtp.gmail.com', 587)
-    smtp.starttls()
-    smtp.login(smtp_email, smtp_password)
-    smtp.sendmail(smtp_email, email, msg.as_string())
-    smtp.quit()
+    try:
+        smtp = smtplib.SMTP('smtp.gmail.com', 587, timeout=10)
+        smtp.starttls()
+        smtp.login(smtp_email, smtp_password)
+        smtp.sendmail(smtp_email, email, msg.as_string())
+        smtp.quit()
+        return True
+    except Exception as error:
+        app.logger.warning('Password reset delivery failed: %s', type(error).__name__)
+        return False
 
 
 def _extract_website_content(website):

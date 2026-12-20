@@ -67,6 +67,13 @@ def propose_for_participant(application_id, user_net_id):
     conversation = claim['conversation']
     try:
         plan = validate_plan(claim['plan'])
+        context_message_id = claim['plan'].get('duration_context_message_id')
+        if context_message_id is not None:
+            newer_duration = calendar_agent.faculty_interview_minutes(
+                database.get_application_conversation(application_id, user_net_id),
+                after_message_id=int(context_message_id))
+            if newer_duration:
+                plan['duration'] = newer_duration
         zone = ZoneInfo(plan['zone_name'])
         first = datetime.now(zone).date() + timedelta(days=1)
         last = first + timedelta(days=plan['days_ahead'] - 1)

@@ -24,17 +24,19 @@
     }
     if (panel.tagName === 'DETAILS') panel.open = true;
     const length = result.duration_minutes;
-    const select = panel.querySelector('select[name="duration"]');
+    const input = panel.querySelector('input[name="assistant_duration"]');
     const note = panel.querySelector('.requested-duration');
+    const display = panel.querySelector('[data-interview-duration]');
     note.textContent = '';
-    if (length && select && [...select.options].some(o => o.value === String(length))) {
-      select.value = String(length);
+    if (input) input.value = '';
+    if (length && input && [15, 30, 45, 60].includes(Number(length))) {
+      input.value = String(length);
+      if (display) display.textContent = String(length);
+      note.textContent = `Using your requested ${length}-minute interview length.`;
     } else if (length) {
-      note.textContent = select
-        ? `You requested ${length} minutes. Choose an available interview length below.`
-        : `Requested interview length: ${length} minutes.`;
+      note.textContent = `Requested interview length: ${length} minutes. Use 15, 30, 45, or 60 minutes.`;
     }
-    (select || panel.querySelector('summary') || panel).focus();
+    (panel.querySelector('summary') || panel).focus();
     panel.scrollIntoView({block: 'start'});
   }
 

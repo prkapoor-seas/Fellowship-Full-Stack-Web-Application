@@ -4,6 +4,7 @@ from email import message_from_string
 import calendar_store
 import database
 import fellowship
+import calendar_worker
 import message_mailer
 from Users import AuthUser
 
@@ -83,7 +84,7 @@ def test_rejected_application_closes_both_sides_but_keeps_history(tmp_path, monk
     assert len(database.get_application_conversation(100, 'student1')['messages']) == 1
 
 
-def test_accepted_application_closes_messages_but_queued_email_can_be_claimed(tmp_path, monkeypatch):
+def test_accepted_application_closes_messages_without_scheduling_email(tmp_path, monkeypatch):
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
@@ -95,15 +96,10 @@ def test_accepted_application_closes_messages_but_queued_email_can_be_claimed(tm
     assert calendar_store.save_assistant_request(100, 'faculty1', {
         'duration': 30, 'slot_count': 3, 'days_ahead': 7,
         'zone_name': 'America/New_York'}) is False
-    email = database.claim_message_email(message_id, 'faculty1')
-    assert email['recipient_email'] == 'alex@yale.edu'
-    assert 'Connect my calendar' in email['body']
+    message = database.get_application_conversation(100, 'faculty1')['messages'][0]
+    assert 'Connect my calendar' in message['body']
+    assert message['email_status'] == 'skipped'
     assert database.claim_message_email(message_id, 'faculty1') is None
-    database.finish_message_email(message_id, False)
-    assert database.get_application_conversation(100, 'faculty1')['messages'][0]['email_status'] == 'failed'
-    assert database.claim_message_email(message_id, 'faculty1') is not None
-    database.finish_message_email(message_id, True)
-    assert database.get_application_conversation(100, 'student1')['messages'][0]['email_status'] == 'sent'
 
 
 def test_faculty_decision_in_messages_closes_both_views(client, tmp_path, monkeypatch):
@@ -125,6 +121,8 @@ def test_faculty_decision_in_messages_closes_both_views(client, tmp_path, monkey
     assert b'Conversation closed' in response.data
     assert b'New message' not in response.data
     assert b'Accept student' not in response.data
+    assert sent == []
+    assert calendar_worker.run_next_job() is True
     assert sent == ['alex@yale.edu']
     assert client.post(url, data={'source': 'messages', 'decision': 'rejected',
                                   'csrf_token': token}, follow_redirects=True).status_code == 200
@@ -271,19 +269,17 @@ def test_worker_recovers_message_claimed_before_lease_migration(tmp_path, monkey
     assert database.claim_next_message_email()['message_id'] == message_id
 
 
-def test_failed_email_can_be_requeued_without_smtp_in_request(client, tmp_path, monkeypatch):
+def test_scheduling_invitation_cannot_be_retried_as_email(client, tmp_path, monkeypatch):
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
     message_id = _queue_interview_invitation()
-    database.claim_message_email(message_id, 'faculty1')
-    database.finish_message_email(message_id, False)
+    assert database.claim_message_email(message_id, 'faculty1') is None
     _login(client, monkeypatch, 'faculty1', 'faculty')
     response = client.post(f'/messages/100/{message_id}/retry-email',
                            data={'csrf_token': _csrf(client)}, follow_redirects=True)
-    assert response.status_code == 200
-    assert b'Email copy queued for another attempt' in response.data
-    assert database.get_application_conversation(100, 'faculty1')['messages'][0]['email_status'] == 'pending'
+    assert response.status_code == 404
+    assert database.get_application_conversation(100, 'faculty1')['messages'][0]['email_status'] == 'skipped'
 
 
 def test_unauthorized_user_cannot_read_or_send(client, tmp_path, monkeypatch):

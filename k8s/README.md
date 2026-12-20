@@ -20,6 +20,18 @@ minikube addons enable ingress
 kubectl config current-context   # should print minikube
 ```
 
+Before releasing the background worker to an existing PostgreSQL cluster,
+apply its additive migration and set `APP_BASE_URL` in `labsatyale-secrets` to
+the public HTTPS site origin used in password-reset links:
+
+```bash
+kubectl exec -i deployment/postgres -- psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/007_background_jobs.sql
+```
+
+The release tool deploys `calendar-worker` with the same web image. During a
+canary, it runs the candidate worker against the shared database so calendar
+jobs can be tested before promotion.
+
 ## Move an existing SQLite cluster to PostgreSQL
 
 The Docker Compose migration did **not** move the Minikube volumes. Back up the
@@ -131,7 +143,8 @@ check the `X-App-Version` response header. `kubectl port-forward` does not need
 the tunnel.
 
 To stop the canary before promotion, run
-`kubectl delete -f k8s/canary/web-canary.yaml`. To promote it, stay on the same
+`python scripts/minikube_release.py stop-canary`. This restores the stable
+worker image and removes the canary. To promote it, stay on the same
 Git commit used to build the canary and run:
 
 ```bash

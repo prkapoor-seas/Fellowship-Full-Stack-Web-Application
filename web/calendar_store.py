@@ -22,6 +22,10 @@ def _connection():
                 user_net_id TEXT PRIMARY KEY, refresh_token_ciphertext TEXT NOT NULL,
                 role TEXT NOT NULL
             );
+            CREATE TABLE IF NOT EXISTS calendar_connection_health (
+                user_net_id TEXT PRIMARY KEY, status TEXT NOT NULL,
+                checked_at INTEGER, last_error TEXT
+            );
             INSERT OR IGNORE INTO user_calendar_connections
                 (user_net_id, refresh_token_ciphertext, role)
                 SELECT faculty_net_id, refresh_token_ciphertext, 'faculty'
@@ -31,6 +35,12 @@ def _connection():
                 plan_json TEXT NOT NULL, status TEXT NOT NULL,
                 error_text TEXT, processing_started_at INTEGER, offer_id TEXT,
                 updated_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
+            );
+            CREATE TABLE IF NOT EXISTS interview_previews (
+                application_id INTEGER PRIMARY KEY, faculty_net_id TEXT NOT NULL,
+                generation TEXT NOT NULL, form_json TEXT NOT NULL,
+                result_json TEXT, status TEXT NOT NULL, error_text TEXT,
+                created_at_epoch INTEGER NOT NULL
             );
             CREATE TABLE IF NOT EXISTS interview_offers (
                 offer_id TEXT PRIMARY KEY, application_id INTEGER NOT NULL,
@@ -61,6 +71,12 @@ def save_connection(user_net_id, ciphertext, role='faculty'):
             refresh_token_ciphertext = excluded.refresh_token_ciphertext,
             role = excluded.role''',
             (user_net_id, ciphertext, role))
+        conn.execute('''INSERT INTO calendar_connection_health
+            (user_net_id, status, checked_at, last_error)
+            VALUES (?, 'unchecked', NULL, NULL)
+            ON CONFLICT (user_net_id) DO UPDATE SET
+            status = 'unchecked', checked_at = NULL, last_error = NULL''',
+            (user_net_id,))
         conn.commit()
 
 
@@ -76,8 +92,168 @@ def disconnect(user_net_id):
     with closing(_connection()) as conn:
         conn.execute('DELETE FROM user_calendar_connections WHERE user_net_id = ?',
                      (user_net_id,))
+        conn.execute('DELETE FROM calendar_connection_health WHERE user_net_id = ?',
+                     (user_net_id,))
         conn.execute('DELETE FROM faculty_calendar_connections WHERE faculty_net_id = ?',
                      (user_net_id,))
+        conn.commit()
+
+
+def connection_health(user_net_id):
+    with closing(_connection()) as conn:
+        row = conn.execute('''SELECT status, checked_at, last_error
+            FROM calendar_connection_health WHERE user_net_id = ?''',
+            (user_net_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def pending_cancellations_for_user(user_net_id):
+    """List only interviews in this person's applications."""
+    with closing(_connection()) as conn:
+        rows = conn.execute('''SELECT o.offer_id, o.application_id,
+                                   f.name AS fellowship_name
+            FROM interview_offers o
+            JOIN applications a ON a.application_id = o.application_id
+            JOIN fellowships f ON f.fellowship_id = a.fellowship_id
+            JOIN labs l ON l.lab_num = f.lab_num
+            WHERE o.status = 'cancel_pending'
+              AND (a.student_net_id = ? OR l.faculty_net_id = ?)
+            ORDER BY o.created_at DESC''', (user_net_id, user_net_id)).fetchall()
+        return [dict(row) for row in rows]
+
+
+def pending_cancellations():
+    """Find cancellations whose queue entry might have been lost during a crash."""
+    with closing(_connection()) as conn:
+        rows = conn.execute('''SELECT offer_id, application_id, faculty_net_id
+            FROM interview_offers WHERE status = 'cancel_pending' ''').fetchall()
+        return [dict(row) for row in rows]
+
+
+def rejected_booked_offers():
+    """Recover a rejection that raced with a worker finishing a booking."""
+    with closing(_connection()) as conn:
+        rows = conn.execute('''SELECT o.offer_id, o.application_id, o.faculty_net_id
+            FROM interview_offers o
+            JOIN applications a ON a.application_id = o.application_id
+            WHERE o.status = 'booked' AND a.status = 'rejected' ''').fetchall()
+        return [dict(row) for row in rows]
+
+
+def request_preview(application_id, faculty_net_id, form):
+    """Replace the faculty's previous draft and return a generation guard."""
+    generation = uuid.uuid4().hex
+    with closing(_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        conversation = database._conversation(conn, application_id, faculty_net_id, lock=True)
+        if (not conversation or conversation['faculty_net_id'] != faculty_net_id
+                or conversation['status'] in ('accepted', 'rejected')):
+            return None
+        _expire_offers(conn, application_id)
+        active = conn.execute('''SELECT 1 FROM interview_offers
+            WHERE application_id = ? AND status IN
+                ('offered','booking','booked','cancel_pending') LIMIT 1''',
+            (application_id,)).fetchone()
+        if active:
+            return None
+        conn.execute('''INSERT INTO interview_previews
+            (application_id, faculty_net_id, generation, form_json,
+             result_json, status, error_text, created_at_epoch)
+            VALUES (?, ?, ?, ?, NULL, 'pending', NULL, ?)
+            ON CONFLICT (application_id) DO UPDATE SET
+            faculty_net_id = excluded.faculty_net_id,
+            generation = excluded.generation, form_json = excluded.form_json,
+            result_json = NULL, status = 'pending', error_text = NULL,
+            created_at_epoch = excluded.created_at_epoch''',
+            (application_id, faculty_net_id, generation, json.dumps(form), int(time.time())))
+        conn.commit()
+    return generation
+
+
+def get_preview(application_id, faculty_net_id):
+    with closing(_connection()) as conn:
+        conversation = database._conversation(conn, application_id, faculty_net_id)
+        if not conversation or conversation['faculty_net_id'] != faculty_net_id:
+            return None
+        row = conn.execute('''SELECT generation, form_json, result_json,
+                                   status, error_text, created_at_epoch
+            FROM interview_previews WHERE application_id = ? AND faculty_net_id = ?''',
+            (application_id, faculty_net_id)).fetchone()
+        if not row:
+            return None
+        return dict(row, form=json.loads(row['form_json']),
+                    result=json.loads(row['result_json']) if row['result_json'] else None)
+
+
+def claim_preview(application_id, faculty_net_id, generation):
+    with closing(_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('''SELECT form_json FROM interview_previews
+            WHERE application_id = ? AND faculty_net_id = ? AND generation = ?
+              AND status IN ('pending', 'processing')'''
+            + (' FOR UPDATE' if is_postgres(conn) else ''),
+            (application_id, faculty_net_id, generation)).fetchone()
+        if not row:
+            return None
+        conn.execute("UPDATE interview_previews SET status = 'processing' WHERE application_id = ?",
+                     (application_id,))
+        conn.commit()
+        return json.loads(row['form_json'])
+
+
+def finish_preview(application_id, generation, result=None, error=None):
+    with closing(_connection()) as conn:
+        conn.execute('''UPDATE interview_previews SET status = ?, result_json = ?,
+            error_text = ? WHERE application_id = ? AND generation = ?''',
+            ('failed' if error else 'ready', json.dumps(result) if result else None,
+             str(error)[:500] if error else None, application_id, generation))
+        conn.commit()
+
+
+def clear_preview(application_id, faculty_net_id, generation=None):
+    with closing(_connection()) as conn:
+        conn.execute('''DELETE FROM interview_previews
+            WHERE application_id = ? AND faculty_net_id = ?
+              AND (? IS NULL OR generation = ?)''',
+            (application_id, faculty_net_id, generation, generation))
+        conn.commit()
+
+
+def claim_connection_check():
+    """Check each connection daily, and recover an abandoned check."""
+    now = int(time.time())
+    with closing(_connection()) as conn:
+        conn.execute('BEGIN IMMEDIATE')
+        row = conn.execute('''SELECT c.user_net_id, c.refresh_token_ciphertext
+            FROM user_calendar_connections c
+            LEFT JOIN calendar_connection_health h ON h.user_net_id = c.user_net_id
+            WHERE h.user_net_id IS NULL
+               OR (h.status = 'checking' AND h.checked_at < ?)
+               OR (h.status != 'checking' AND (h.checked_at IS NULL OR h.checked_at < ?))
+            ORDER BY h.checked_at LIMIT 1'''
+            + (' FOR UPDATE OF c SKIP LOCKED' if is_postgres(conn) else ''),
+            (now - 180, now - 86400)).fetchone()
+        if row is None:
+            return None
+        conn.execute('''INSERT INTO calendar_connection_health
+            (user_net_id, status, checked_at, last_error)
+            VALUES (?, 'checking', ?, NULL)
+            ON CONFLICT (user_net_id) DO UPDATE SET
+            status = 'checking', checked_at = excluded.checked_at''',
+            (row['user_net_id'], now))
+        conn.commit()
+        return dict(row)
+
+
+def finish_connection_check(user_net_id, status, error=None):
+    if status not in ('ok', 'reconnect_required', 'temporary_error'):
+        raise ValueError('Invalid calendar health status')
+    with closing(_connection()) as conn:
+        conn.execute('''UPDATE calendar_connection_health
+            SET status = ?, checked_at = ?, last_error = ?
+            WHERE user_net_id = ? AND status = 'checking' ''',
+            (status, int(time.time()), str(error)[:500] if error else None,
+             user_net_id))
         conn.commit()
 
 
@@ -123,7 +299,8 @@ def scheduling_state(offers):
     return 'ready'
 
 
-def create_offer(application_id, faculty_net_id, slots, zone_name, message):
+def create_offer(application_id, faculty_net_id, slots, zone_name, message,
+                 preview_generation=None):
     """Create the offer and student message together under the application lock."""
     offer_id = uuid.uuid4().hex
     with closing(_connection()) as conn:
@@ -133,6 +310,13 @@ def create_offer(application_id, faculty_net_id, slots, zone_name, message):
             return None
         if conversation['status'] in ('accepted', 'rejected'):
             return False
+        if preview_generation is not None:
+            preview = conn.execute('''SELECT 1 FROM interview_previews
+                WHERE application_id = ? AND faculty_net_id = ?
+                  AND generation = ? AND status = 'ready' ''',
+                (application_id, faculty_net_id, preview_generation)).fetchone()
+            if not preview:
+                return False
         _expire_offers(conn, application_id)
         if not slots:
             return False
@@ -156,7 +340,7 @@ def create_offer(application_id, faculty_net_id, slots, zone_name, message):
              datetime.fromtimestamp(expiry, timezone.utc).isoformat()))
         conn.execute('''INSERT INTO application_messages
             (application_id, sender_net_id, recipient_net_id, body, email_status)
-            VALUES (?, ?, ?, ?, 'pending')''',
+            VALUES (?, ?, ?, ?, 'skipped')''',
             (application_id, faculty_net_id, conversation['student_net_id'], message))
         conn.commit()
     return offer_id
@@ -268,6 +452,15 @@ def release_slot(offer_id):
         conn.commit()
 
 
+def cancel_unconfirmed_booking(offer_id):
+    """Finish cleanup when a final rejection raced with an in-flight booking."""
+    with closing(_connection()) as conn:
+        conn.execute('''UPDATE interview_offers SET status = 'cancelled',
+            booking_started_at = NULL WHERE offer_id = ? AND status = 'booking' ''',
+            (offer_id,))
+        conn.commit()
+
+
 def begin_cancellation(application_id, offer_id, user_net_id):
     """Lock a booked meeting before touching Google; safe to retry."""
     with closing(_connection()) as conn:
@@ -319,8 +512,7 @@ def finish_cancellation(application_id, offer_id, user_net_id):
         conn.execute('''INSERT INTO application_messages
             (application_id, sender_net_id, recipient_net_id, body, email_status)
             VALUES (?, ?, ?, ?, ?)''',
-            (application_id, actor, recipient, body,
-             'skipped' if actor == conversation['student_net_id'] else 'pending'))
+            (application_id, actor, recipient, body, 'skipped'))
         conn.commit()
         return True
 
@@ -376,7 +568,7 @@ def save_assistant_request(application_id, user_net_id, plan):
                 and not student_connected and not previous_invitation):
             conn.execute('''INSERT INTO application_messages
                 (application_id, sender_net_id, recipient_net_id, body, email_status)
-                VALUES (?, ?, ?, ?, 'pending')''',
+                VALUES (?, ?, ?, ?, 'skipped')''',
                 (application_id, conversation['faculty_net_id'],
                  conversation['student_net_id'], invitation))
         conn.commit()

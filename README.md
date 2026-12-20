@@ -86,7 +86,7 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | `POSTGRES_PASSWORD` | Yes | Password for the PostgreSQL server and both service databases |
 | `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
 | `GEMINI_MODEL` | No | Overrides the Gemini model used by the LangChain résumé pipeline |
-| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, password-reset, and interview notification emails |
+| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, and password-reset emails |
 | `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
 ## Pull request AI summaries
@@ -134,7 +134,21 @@ Either participant can cancel or reschedule a booked interview; rescheduling
 cancels the old Google event before offering new times. The optional manual
 scheduling form supports editable drafts and Gemini interpretation of natural
 language requests. Manual AI requests are cached and limited to 15 per faculty
-member per hour.
+member per hour. Interview length comes from the faculty's latest explicit
+message or scheduling request, with a 30-minute default. Scheduling updates
+appear in Messages without application email copies; Google Calendar still
+sends its event invitations and cancellations.
+
+Calendar checks, interview proposals, bookings, cancellations, and acceptance,
+signup, password-reset, and new-fellowship emails run in the `calendar-worker`
+service. The `message-mailer` handles any previously queued conversation email
+copies. Messages shows
+pending cancellations and prompts users to reconnect when the daily Google
+authorization check finds an invalid connection. Google does not provide a
+reliable expiry date for every refresh token, so the worker tests the token
+rather than predicting an expiry date. Manual interview drafts update on the
+page when the worker finishes. A failed cancellation stays pending and can be
+retried from the conversation.
 
 ### Set up Google Calendar locally
 
@@ -144,7 +158,8 @@ member per hour.
    If the app is in testing mode, add both users as test users.
 2. Put `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`,
    `GOOGLE_OAUTH_REDIRECT_URI`, and `CALENDAR_TOKEN_KEY` in the gitignored
-   `.env`. Generate the token encryption key with
+   `.env`. Set `APP_BASE_URL` to the public site origin for password reset
+   links (`http://localhost:8080` for local Compose). Generate the token encryption key with
    `python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"`.
    Keep the key; changing it requires users to reconnect.
 3. For an existing Compose database, apply the migrations and rebuild web:
@@ -154,8 +169,12 @@ member per hour.
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/004_interview_declines.sql
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/005_interview_cancellation.sql
    docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/006_shared_calendar_assistant.sql
-   docker compose up -d --build web
+   docker compose exec -T postgres psql -v ON_ERROR_STOP=1 -U labsatyale -d labsatyale < postgres/migrations/007_background_jobs.sql
+   docker compose up -d --build web calendar-worker message-mailer
    ```
+
+   Check `docker compose ps calendar-worker message-mailer` and use
+   `docker compose logs -f calendar-worker` to inspect delivery failures.
 
 4. Log in as faculty, open **Messages**, and start guided scheduling in an
    applicant conversation. The student connects from the same conversation.
@@ -181,7 +200,8 @@ docker compose up --build
 
 - Web app: http://localhost:8080
 - Analytics dashboard: http://localhost:8000
-- Message mailer: background service that delivers interview notifications to students
+- Message mailer: handles any previously queued conversation email copies
+- Calendar worker: background calendar operations and application email delivery
 - PostgreSQL: `localhost:5432`, with data in the `postgres-data` volume
 
 For Minikube, follow [the Kubernetes release guide](k8s/README.md). It uses
