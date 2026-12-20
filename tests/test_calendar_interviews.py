@@ -406,7 +406,7 @@ def test_natural_request_uses_student_availability_from_message(client, tmp_path
     response = client.post('/messages/100/interviews/preview', data={
         'csrf_token': _csrf(client), 'duration': '30',
         'zone_name': 'America/New_York',
-        'instruction': 'Find interview slots based on student provided availability',
+        'instruction': 'Find three interview slots next week',
     })
     assert response.status_code == 200
     assert analysis == [note]

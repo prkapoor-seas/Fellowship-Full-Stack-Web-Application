@@ -722,9 +722,10 @@ def _latest_student_availability_note(conversation):
             note = body.partition('Note from student: ')[2].strip()
             if note:
                 relevant.append(note)
-        elif (re.search(r'\b(?:available|free|can (?:do|meet)|could (?:do|meet)|'
-                        r'works? for me|after|post|from|between|not available|busy|'
-                        r'cannot meet|can.t meet)\b', body, re.IGNORECASE)
+        elif (re.search(r'\b(?:available|free|open|can (?:do|meet)|'
+                        r'could (?:do|meet)|works?|good for me|how about|'
+                        r'after|post|from|between|busy|cannot meet|can.t meet)\b',
+                        body, re.IGNORECASE)
               and re.search(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|'
                             r'\d{1,2}(?:st|nd|rd|th)|'
                             r'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|'
@@ -1173,6 +1174,8 @@ def preview_interview_offer(application_id):
         r'(?:availability|message|reply|times)\b',
         instruction, re.IGNORECASE))
     analyze_student_note = (request.form.get('analyze_student_note') == '1'
+                            or (bool(note) and bool(instruction)
+                                and not start_date and not end_date)
                             or (mentions_student_availability and bool(note)))
     calendar_form = {'start_date': start_date, 'end_date': end_date,
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,

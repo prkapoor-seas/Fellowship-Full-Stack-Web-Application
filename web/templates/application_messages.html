@@ -122,8 +122,9 @@
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             {% if student_availability_note %}
             <div class="assistant-student-note">
-              <strong>Student suggested these times</strong>
+              <strong>Student availability from Messages</strong>
               <p>{{ student_availability_note }}</p>
+              <p>Natural language searches use these times automatically.</p>
               {% if not calendar_ai_available %}<p>AI analysis needs a Gemini API key. You can still ask the student for exact times.</p>{% endif %}
             </div>
             {% endif %}
