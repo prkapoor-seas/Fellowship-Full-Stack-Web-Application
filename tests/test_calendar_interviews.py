@@ -204,6 +204,43 @@ def test_student_availability_windows_respect_hours_and_busy_events():
         assert end.time().strftime('%H:%M') <= matching['end_time']
 
 
+def test_student_offered_early_evening_and_weekend_hours_are_fallbacks():
+    windows = [
+        {'date': '2026-12-16', 'start_time': '07:00', 'end_time': '08:00'},
+        {'date': '2026-12-17', 'start_time': '18:00', 'end_time': '19:00'},
+        {'date': '2026-12-19', 'start_time': '11:00', 'end_time': '12:00'},
+    ]
+    eastern = calendar_agent.ZoneInfo('America/New_York')
+    busy_start = datetime(2026, 12, 16, 7, tzinfo=eastern).astimezone(timezone.utc)
+    busy = [(busy_start, busy_start + timedelta(minutes=30))]
+    slots = calendar_agent.slots_for_student_windows(
+        windows, 30, 'America/New_York', busy,
+        now=datetime(2026, 12, 14, tzinfo=timezone.utc), slot_count=3)
+    local = [datetime.fromisoformat(slot['start']).astimezone(eastern) for slot in slots]
+    assert [(slot.date().isoformat(), slot.hour, slot.minute) for slot in local] == [
+        ('2026-12-16', 7, 30), ('2026-12-17', 18, 0), ('2026-12-19', 11, 0)]
+    assert all(not calendar_agent.standard_interview_hours(
+        datetime.fromisoformat(slot['start']), datetime.fromisoformat(slot['end']),
+        'America/New_York') for slot in slots)
+    assert calendar_agent.slots_for_student_windows(
+        windows, 30, 'America/New_York', busy,
+        now=datetime(2026, 12, 14, tzinfo=timezone.utc), slot_count=3,
+        excluded_dates={'2026-12-17'})[1]['start'] == slots[2]['start']
+
+
+def test_student_slots_prefer_standard_hours_then_use_stated_fallback():
+    windows = [
+        {'date': '2026-12-16', 'start_time': '08:00', 'end_time': '10:00'},
+        {'date': '2026-12-17', 'start_time': '18:00', 'end_time': '19:00'},
+    ]
+    slots = calendar_agent.slots_for_student_windows(
+        windows, 30, 'America/New_York', [],
+        now=datetime(2026, 12, 14, tzinfo=timezone.utc), slot_count=3)
+    assert [calendar_agent.standard_interview_hours(
+        datetime.fromisoformat(slot['start']), datetime.fromisoformat(slot['end']),
+        'America/New_York') for slot in slots] == [True, True, False]
+
+
 def test_student_note_analyzer_uses_eastern_time_and_structured_windows(monkeypatch):
     future = date.today() + timedelta(days=2)
     note = 'December 16 from 12 pm to 5 pm, Dec 17 post 3 pm EST and December 21 post 10:30 am.'
@@ -232,6 +269,7 @@ def test_student_note_analyzer_uses_eastern_time_and_structured_windows(monkeypa
     assert windows == [{'date': future.isoformat(), 'start_time': '12:00', 'end_time': '17:00'}]
     assert 'Student messages:' in prompts[0]
     assert 'Post 3 pm' in prompts[0] or '"Post 3 pm"' in prompts[0]
+    assert 'Preserve explicitly stated morning, evening, and weekend' in prompts[0]
 
 
 def test_later_student_correction_removes_unavailable_hours(monkeypatch):
@@ -425,6 +463,42 @@ def test_natural_request_uses_student_availability_from_message(client, tmp_path
     preview = calendar_store.get_preview(100, 'faculty1')['result']
     assert preview['availability_windows'] == windows
     assert preview['slots']
+
+
+def test_preview_falls_back_to_student_evening_after_calendar_check(client, tmp_path, monkeypatch):
+    path = tmp_path / 'student-evening-availability.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    day = date.today() + timedelta(days=1)
+    while day.weekday() >= 5:
+        day += timedelta(days=1)
+    eastern = calendar_agent.ZoneInfo('America/New_York')
+    busy_start = datetime.combine(day, datetime.min.time(), eastern) + timedelta(hours=18)
+    busy = (busy_start.astimezone(timezone.utc),
+            (busy_start + timedelta(minutes=30)).astimezone(timezone.utc))
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [busy])
+    note = f'I am available {day:%B} {day.day} from 6 pm to 7 pm.'
+    database.create_application_message(100, 'student1', note)
+    windows = [{'date': day.isoformat(), 'start_time': '18:00', 'end_time': '19:00'}]
+    monkeypatch.setattr(calendar_agent, 'analyze_student_availability',
+                        lambda text, zone: (zone, windows))
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    response = _run_preview(client, {
+        'csrf_token': _csrf(client), 'analyze_student_note': '1',
+        'duration': '30', 'slot_count': '2', 'zone_name': 'America/New_York',
+    })
+    preview = calendar_store.get_preview(100, 'faculty1')['result']
+    assert len(preview['slots']) == 1
+    assert preview['outside_standard_hours_count'] == 1
+    assert datetime.fromisoformat(preview['slots'][0]['start']) == busy[1]
+    assert b'fall outside weekday 9 AM' in response.data
 
 
 def test_student_message_selection_includes_later_correction(tmp_path, monkeypatch):

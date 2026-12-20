@@ -237,6 +237,7 @@
             <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
             {% if calendar_preview.get('availability_sources') %}<p><strong>Availability checked:</strong> {{ calendar_preview.availability_sources }}.</p>{% endif %}
             {% if calendar_preview.slots|length < calendar_preview.get('slot_count', calendar_preview.slots|length) %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. {% if calendar_preview.get('availability_windows') %}Ask the student for more availability.{% else %}Choose more dates to find additional times.{% endif %}</p>{% endif %}
+            {% if calendar_preview.get('outside_standard_hours_count') %}<p>{{ calendar_preview.outside_standard_hours_count }} proposed time{% if calendar_preview.outside_standard_hours_count != 1 %}s{% endif %} fall outside weekday 9 AM–5 PM hours because the student offered those hours. Confirm they work for you before sending.</p>{% endif %}
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
             {% if calendar_preview.get('availability_windows') %}
             <h4>Interpreted student availability</h4>

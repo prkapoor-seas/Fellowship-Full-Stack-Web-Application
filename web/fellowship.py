@@ -1406,6 +1406,12 @@ def build_interview_preview(application_id, faculty_net_id, form):
     return {'application_id': application_id,
                                     'faculty_net_id': faculty_net_id,
                                     'slots': slots, 'zone_name': zone_name,
+                                    'outside_standard_hours_count': (
+                                        sum(not calendar_agent.standard_interview_hours(
+                                            datetime.fromisoformat(slot['start']),
+                                            datetime.fromisoformat(slot['end']), zone_name)
+                                            for slot in slots)
+                                        if availability_windows is not None else 0),
                                     'created_at': datetime.now(timezone.utc).timestamp(),
                                     'start_date': start_date, 'end_date': end_date,
                                     'duration': duration, 'slot_count': slot_count,
