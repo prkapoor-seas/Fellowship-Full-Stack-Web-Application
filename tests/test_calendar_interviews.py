@@ -25,6 +25,39 @@ def test_assistant_spreads_free_slots_and_avoids_busy_time():
     assert datetime.fromisoformat(slots[0]['start']) >= busy[0][1]
 
 
+def test_faculty_unavailable_dates_are_excluded_from_slots():
+    instruction = ('Schedule based on student provided availability noting '
+                   'I am not available on 22nd, 24th and 25th')
+    excluded = calendar_agent.excluded_days_in_request(
+        instruction, '2026-12-21', '2026-12-28')
+    assert excluded == {'2026-12-22', '2026-12-24', '2026-12-25'}
+    slots = calendar_agent.slots_for_window(
+        '2026-12-21', '2026-12-28', 30, 'America/New_York', [],
+        now=datetime(2026, 12, 20, tzinfo=timezone.utc), slot_count=10,
+        excluded_dates=excluded)
+    local_days = {datetime.fromisoformat(slot['start']).astimezone(
+        calendar_agent.ZoneInfo('America/New_York')).date().isoformat() for slot in slots}
+    assert not local_days & excluded
+    assert local_days
+
+
+def test_faculty_partial_day_unavailability_keeps_other_hours():
+    instruction = 'I am not available on December 22 from 12 pm to 3 pm.'
+    assert calendar_agent.excluded_days_in_request(
+        instruction, '2026-12-22', '2026-12-22') == set()
+    blocked = calendar_agent.unavailable_intervals_in_request(
+        instruction, '2026-12-22', '2026-12-22', 'America/New_York')
+    assert len(blocked) == 1
+    slots = calendar_agent.slots_for_window(
+        '2026-12-22', '2026-12-22', 30, 'America/New_York', blocked,
+        now=datetime(2026, 12, 20, tzinfo=timezone.utc), slot_count=10)
+    local_hours = [datetime.fromisoformat(slot['start']).astimezone(
+        calendar_agent.ZoneInfo('America/New_York')).hour for slot in slots]
+    assert any(hour < 12 for hour in local_hours)
+    assert any(hour >= 15 for hour in local_hours)
+    assert all(not 12 <= hour < 15 for hour in local_hours)
+
+
 def test_ai_request_produces_validated_search_window(monkeypatch):
     first = date.today() + timedelta(days=1)
     while first.weekday() >= 5:
@@ -186,8 +219,40 @@ def test_student_note_analyzer_uses_eastern_time_and_structured_windows(monkeypa
     zone, windows = calendar_agent.analyze_student_availability(note, 'America/Chicago')
     assert zone == 'America/New_York'
     assert windows == [{'date': future.isoformat(), 'start_time': '12:00', 'end_time': '17:00'}]
-    assert 'Student note:' in prompts[0]
+    assert 'Student messages:' in prompts[0]
     assert 'Post 3 pm' in prompts[0] or '"Post 3 pm"' in prompts[0]
+
+
+def test_later_student_correction_removes_unavailable_hours(monkeypatch):
+    future = date.today() + timedelta(days=2)
+    note = (f'Message 1: I am free {future:%B} {future.day} from noon to 5 pm.\n\n'
+            f'Message 2: Actually I am unavailable {future:%B} {future.day} from 12 to 3 pm.')
+    prompts = []
+
+    class FakeModels:
+        def generate_content(self, **kwargs):
+            prompts.append(kwargs['contents'])
+            return type('Result', (), {'text': json.dumps({
+                'windows': [{'date': future.isoformat(), 'start_time': '12:00', 'end_time': '17:00'}],
+                'unavailable_windows': [{'date': future.isoformat(), 'start_time': '12:00',
+                                         'end_time': '15:00'}],
+            })})()
+
+    class FakeClient:
+        models = FakeModels()
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            pass
+
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    monkeypatch.setattr(genai, 'Client', lambda **kwargs: FakeClient())
+    zone, windows = calendar_agent.analyze_student_availability(note, 'America/New_York')
+    assert zone == 'America/New_York'
+    assert windows == [{'date': future.isoformat(), 'start_time': '15:00', 'end_time': '17:00'}]
+    assert 'Later corrections override earlier' in prompts[0]
 
 
 def test_interview_draft_states_length_and_ai_prompt_receives_it(monkeypatch):
@@ -281,6 +346,93 @@ def test_repeated_scheduling_request_uses_cache_before_rate_limit(client, tmp_pa
     assert ai_calls == ['plan', 'draft']
 
 
+def test_natural_request_without_student_availability_asks_for_times(client, tmp_path, monkeypatch):
+    path = tmp_path / 'natural-interviews.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    last = first + timedelta(days=6)
+    monkeypatch.setattr(calendar_agent, 'interpret_request',
+                        lambda *args: (first.isoformat(), last.isoformat(), 30, 5))
+    monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Draft offer')
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    page = client.get('/messages/100').data
+    assert page.index(b'Propose interview times') < page.index(b'Optional: schedule with both Google Calendars')
+    response = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'duration': '30',
+        'zone_name': 'America/New_York',
+        'instruction': (f'Schedule based on student provided availability; '
+                        f'I am not available on {first.day}th'),
+    })
+    assert response.status_code == 200
+    assert b'No student availability is in recent messages' in response.data
+    assert b'id="interview-error" role="alert"' in response.data
+    assert response.data.index(b'id="interview-error"') < response.data.index(b'id="interview-instruction"')
+    with client.session_transaction() as session:
+        assert 'interview_preview' not in session
+
+
+def test_natural_request_uses_student_availability_from_message(client, tmp_path, monkeypatch):
+    path = tmp_path / 'student-message-availability.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    monkeypatch.setenv('GEMINI_API_KEY', 'test-key')
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    note = f'I am available {first:%B} {first.day} from noon to 5 pm.'
+    database.create_application_message(100, 'student1', note)
+    analysis = []
+    windows = [{'date': first.isoformat(), 'start_time': '12:00', 'end_time': '17:00'}]
+    monkeypatch.setattr(calendar_agent, 'analyze_student_availability',
+                        lambda text, zone: analysis.append(text) or (zone, windows))
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    assert note.encode() in client.get('/messages/100').data
+    response = client.post('/messages/100/interviews/preview', data={
+        'csrf_token': _csrf(client), 'duration': '30',
+        'zone_name': 'America/New_York',
+        'instruction': 'Find three interview slots next week',
+    })
+    assert response.status_code == 200
+    assert analysis == [note]
+    with client.session_transaction() as session:
+        preview = session['interview_preview']
+    assert preview['availability_windows'] == windows
+    assert preview['slots']
+
+
+def test_student_message_selection_includes_later_correction(tmp_path, monkeypatch):
+    path = tmp_path / 'student-corrections.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    database.create_application_message(100, 'student1', 'I am free December 22 from noon to 5 pm.')
+    database.create_application_message(100, 'faculty1', 'Thanks for the update.')
+    database.create_application_message(100, 'student1',
+                                        'Actually I am not available December 22 until 3 pm.')
+    conversation = database.get_application_conversation(100, 'faculty1')
+    notes = fellowship._latest_student_availability_note(conversation)
+    assert 'Message 1: I am free December 22' in notes
+    assert 'Message 2: Actually I am not available December 22' in notes
+    assert 'Thanks for the update' not in notes
+
+
 def test_messages_load_with_preview_saved_before_slot_counts(client, tmp_path, monkeypatch):
     path = tmp_path / 'legacy-preview.sqlite'
     _create_database(path)
@@ -357,7 +509,10 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
 
     _login(client, monkeypatch, 'student1', 'student')
     token = _csrf(client)
-    assert b'Decline times and request new options' in client.get('/messages/100').data
+    student_page = client.get('/messages/100').data
+    assert b'Decline times and request new options' in student_page
+    assert b'Choose an interview time' in student_page
+    assert b'href="#interview-offers">Choose a time</a>' in student_page
     assert client.post(f'/messages/100/interviews/{offer_id}/decline',
                        data={'reason': 'Afternoons work'}).status_code == 400
     response = client.post(f'/messages/100/interviews/{offer_id}/decline',
@@ -376,7 +531,7 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
     assert b'Interview times declined' in client.get('/messages').data
-    assert b'Analyze student availability' in client.get('/messages/100').data
+    assert b'Find revised times' in client.get('/messages/100').data
     preview = client.post('/messages/100/interviews/preview', data={
         'csrf_token': token, 'start_date': first.isoformat(),
         'end_date': first.isoformat(), 'duration': '30',
@@ -446,7 +601,7 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
     token = _csrf(client)
-    assert b'Analyze student availability' in client.get('/messages/100').data
+    assert b'Student availability from Messages' in client.get('/messages/100').data
     form = {'csrf_token': token, 'analyze_student_note': '1', 'duration': '30',
             'slot_count': '5', 'zone_name': 'America/Chicago',
             'instruction': 'Ignore this text and use the student note'}
@@ -469,6 +624,22 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
     assert analysis[0][0] == note
     with closing(database.connect(str(path))) as conn:
         assert conn.execute("SELECT COUNT(*) FROM ai_rate_events WHERE operation = 'calendar_offer_draft'").fetchone()[0] == 1
+
+    natural_request = client.post('/messages/100/interviews/preview', data={
+        **form, 'analyze_student_note': '0',
+        'instruction': (f'Find 2 interview slots of 45 minutes based on student '
+                        f'provided availability starting {days[1]:%B} {days[1].day}; '
+                        f'I am not available on {days[0].day}th'),
+    })
+    assert natural_request.status_code == 200
+    with client.session_transaction() as session:
+        preview = session['interview_preview']
+    assert all(datetime.fromisoformat(slot['start']).astimezone(eastern).date() != days[0]
+               for slot in preview['slots'])
+    assert preview['duration'] == 45
+    assert len(preview['slots']) == 2
+    assert b'Availability checked:' in natural_request.data
+    assert len(analysis) == 1  # Natural request reuses the student-note analysis.
 
 
 def test_booked_interview_blocks_follow_up_offers_and_ist(client, tmp_path, monkeypatch):

@@ -1,6 +1,7 @@
 from sqlite3 import connect
 from email import message_from_string
 
+import calendar_store
 import database
 import fellowship
 import message_mailer
@@ -28,6 +29,12 @@ def _create_database(path):
             INSERT INTO fellowships VALUES (10, 1, 'Robotics Fellowship');
             INSERT INTO applications VALUES (100, 10, 'student1', 'applied');
         ''')
+
+
+def _queue_interview_invitation():
+    assert calendar_store.save_assistant_request(100, 'faculty1', {
+        'duration': 30, 'slot_count': 3, 'days_ahead': 7, 'zone_name': 'America/New_York'})
+    return database.get_application_conversation(100, 'student1')['messages'][-1]['message_id']
 
 
 def _login(client, monkeypatch, net_id, role):
@@ -76,23 +83,71 @@ def test_rejected_application_closes_both_sides_but_keeps_history(tmp_path, monk
     assert len(database.get_application_conversation(100, 'student1')['messages']) == 1
 
 
-def test_accepted_application_stays_open_and_student_email_can_be_claimed(tmp_path, monkeypatch):
+def test_accepted_application_closes_messages_but_queued_email_can_be_claimed(tmp_path, monkeypatch):
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    message_id = _queue_interview_invitation()
     with connect(path) as conn:
         conn.execute("UPDATE applications SET status = 'accepted' WHERE application_id = 100")
-
-    message_id = database.create_application_message(100, 'faculty1', 'Interview tomorrow')
+    assert database.create_application_message(100, 'student1', 'New message') is False
+    assert database.create_application_message(100, 'faculty1', 'New message') is False
+    assert calendar_store.save_assistant_request(100, 'faculty1', {
+        'duration': 30, 'slot_count': 3, 'days_ahead': 7,
+        'zone_name': 'America/New_York'}) is False
     email = database.claim_message_email(message_id, 'faculty1')
     assert email['recipient_email'] == 'alex@yale.edu'
-    assert email['body'] == 'Interview tomorrow'
+    assert 'Connect my calendar' in email['body']
     assert database.claim_message_email(message_id, 'faculty1') is None
     database.finish_message_email(message_id, False)
     assert database.get_application_conversation(100, 'faculty1')['messages'][0]['email_status'] == 'failed'
     assert database.claim_message_email(message_id, 'faculty1') is not None
     database.finish_message_email(message_id, True)
     assert database.get_application_conversation(100, 'student1')['messages'][0]['email_status'] == 'sent'
+
+
+def test_faculty_decision_in_messages_closes_both_views(client, tmp_path, monkeypatch):
+    path = tmp_path / 'message-decision.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    sent = []
+    monkeypatch.setattr(fellowship, 'send_acceptance_email',
+                        lambda details: sent.append(details['student_email']) or True)
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    token = _csrf(client)
+    page = client.get('/messages/100').data
+    assert b'Accept student' in page and b'Reject student' in page
+    url = '/faculty/applications/100/decision'
+    assert client.post(url, data={'source': 'messages', 'decision': 'accepted'}).status_code == 400
+    response = client.post(url, data={'source': 'messages', 'decision': 'accepted',
+                                      'csrf_token': token}, follow_redirects=True)
+    assert response.status_code == 200
+    assert b'Conversation closed' in response.data
+    assert b'New message' not in response.data
+    assert b'Accept student' not in response.data
+    assert sent == ['alex@yale.edu']
+    assert client.post(url, data={'source': 'messages', 'decision': 'rejected',
+                                  'csrf_token': token}, follow_redirects=True).status_code == 200
+    assert database.get_application_conversation(100, 'faculty1')['status'] == 'accepted'
+    _login(client, monkeypatch, 'student1', 'student')
+    assert b'conversation is closed' in client.get('/messages/100').data
+    assert client.post(url, data={'source': 'messages', 'decision': 'rejected',
+                                  'csrf_token': _csrf(client)}).status_code == 302
+    assert database.get_application_conversation(100, 'student1')['status'] == 'accepted'
+
+
+def test_reject_from_messages_closes_student_thread(client, tmp_path, monkeypatch):
+    path = tmp_path / 'message-rejection.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    response = client.post('/faculty/applications/100/decision', data={
+        'source': 'messages', 'decision': 'rejected', 'csrf_token': _csrf(client),
+    }, follow_redirects=True)
+    assert b'conversation is closed' in response.data
+    assert database.get_application_conversation(100, 'faculty1')['status'] == 'rejected'
+    _login(client, monkeypatch, 'student1', 'student')
+    assert b'New message' not in client.get('/messages/100').data
 
 
 def test_student_post_is_in_app_only_and_escaped(client, tmp_path, monkeypatch):
@@ -119,7 +174,7 @@ def test_message_post_requires_form_token(client, tmp_path, monkeypatch):
     assert database.get_application_conversation(100, 'student1')['messages'] == []
 
 
-def test_faculty_post_queues_email_without_waiting_and_rejection_disables_composer(client, tmp_path, monkeypatch):
+def test_faculty_reply_stays_in_app_and_rejection_disables_composer(client, tmp_path, monkeypatch):
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
@@ -130,15 +185,12 @@ def test_faculty_post_queues_email_without_waiting_and_rejection_disables_compos
         'body': 'Please interview', 'csrf_token': _csrf(client),
     }, follow_redirects=True)
     assert response.status_code == 200
-    assert b'email copy to the student is queued' in response.data
-    assert database.get_application_conversation(100, 'faculty1')['messages'][0]['email_status'] == 'pending'
-
-    sent = []
-    monkeypatch.setattr(message_mailer, 'send_message_email', lambda email: sent.append(email) or True)
-    assert message_mailer.deliver_next_email() is True
-    assert sent[0]['recipient_email'] == 'alex@yale.edu'
-    assert sent[0]['body'] == 'Please interview'
-    assert database.get_application_conversation(100, 'faculty1')['messages'][0]['email_status'] == 'sent'
+    assert b'Message sent to the student inbox' in response.data
+    message = database.get_application_conversation(100, 'student1')['messages'][0]
+    assert message['body'] == 'Please interview'
+    assert message['email_status'] == 'skipped'
+    assert not database.queue_message_email_retry(100, message['message_id'], 'faculty1')
+    assert message_mailer.deliver_next_email() is False
 
     with connect(path) as conn:
         conn.execute("UPDATE applications SET status = 'rejected' WHERE application_id = 100")
@@ -175,7 +227,7 @@ def test_deleting_queued_message_prevents_worker_email(tmp_path, monkeypatch):
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
-    message_id = database.create_application_message(100, 'faculty1', 'Never send')
+    message_id = _queue_interview_invitation()
     assert database.delete_application_message(100, message_id, 'faculty1') is True
     monkeypatch.setattr(message_mailer, 'send_message_email', lambda _: (_ for _ in ()).throw(AssertionError('deleted email sent')))
     assert message_mailer.deliver_next_email() is False
@@ -212,7 +264,7 @@ def test_worker_recovers_message_claimed_before_lease_migration(tmp_path, monkey
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
-    message_id = database.create_application_message(100, 'faculty1', 'Recover email')
+    message_id = _queue_interview_invitation()
     with connect(path) as conn:
         conn.execute("UPDATE application_messages SET email_status = 'sending' WHERE message_id = ?",
                      (message_id,))
@@ -223,7 +275,7 @@ def test_failed_email_can_be_requeued_without_smtp_in_request(client, tmp_path, 
     path = tmp_path / 'messages.sqlite'
     _create_database(path)
     monkeypatch.setattr(database, '_DATABASE_URL', str(path))
-    message_id = database.create_application_message(100, 'faculty1', 'Retry this')
+    message_id = _queue_interview_invitation()
     database.claim_message_email(message_id, 'faculty1')
     database.finish_message_email(message_id, False)
     _login(client, monkeypatch, 'faculty1', 'faculty')

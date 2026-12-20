@@ -86,7 +86,7 @@ python -c "import secrets; print(secrets.token_hex(32))"   # value for APP_SECRE
 | `POSTGRES_PASSWORD` | Yes | Password for the PostgreSQL server and both service databases |
 | `GEMINI_API_KEY` | For AI features | Generates fellowship descriptions and applicant AI Insights |
 | `GEMINI_MODEL` | No | Overrides the Gemini model used by the LangChain résumé pipeline |
-| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, password-reset, and queued student message email |
+| `SMTP_EMAIL` | No | Sends opportunity, acceptance, signup, password-reset, and interview notification emails |
 | `SMTP_PASSWORD` | No | Authenticates the SMTP account |
 
 ## Pull request AI summaries
@@ -113,6 +113,8 @@ default branch and never executes PR code with the Gemini key or write token.
 Workflow changes take effect after they are merged into the default branch.
 
 ## Interview calendar assistant (Docker Compose)
+
+Students and faculty can draft and revise private replies using **Help me reply** in Messages. **Use draft** copies the suggestion into the composer. **Send message** delivers the reply to the recipient’s in-app inbox. Asking to schedule an interview opens the scheduling panel with the requested length.
 
 Faculty and students connect Google Calendar from an application conversation.
 Faculty sets the interview length, number of options, search window, and time
@@ -179,7 +181,7 @@ docker compose up --build
 
 - Web app: http://localhost:8080
 - Analytics dashboard: http://localhost:8000
-- Message mailer: background service that delivers faculty messages to students by email
+- Message mailer: background service that delivers interview notifications to students
 - PostgreSQL: `localhost:5432`, with data in the `postgres-data` volume
 
 For Minikube, follow [the Kubernetes release guide](k8s/README.md). It uses

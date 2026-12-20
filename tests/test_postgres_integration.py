@@ -81,8 +81,8 @@ def test_web_and_analytics_postgres_roundtrip(postgres_databases, client):
     assert database.get_application_conversation(1, 'student-test')['messages'][0]['body'] == 'Test message'
     assert database.get_application_conversation(1, 'other-user') is None
     faculty_message = database.create_application_message(1, 'faculty-test', 'Interview?')
-    assert database.claim_next_message_email()['message_id'] == faculty_message
-    database.finish_message_email(faculty_message, sent=True)
+    assert faculty_message
+    assert database.claim_next_message_email() is None
     calendar_store.save_connection('faculty-test', 'encrypted-test-token')
     assert calendar_store.get_connection('faculty-test') == 'encrypted-test-token'
     slots = [{'start': '2030-01-02T14:00:00+00:00',
@@ -90,6 +90,9 @@ def test_web_and_analytics_postgres_roundtrip(postgres_databases, client):
     offer_id = calendar_store.create_offer(1, 'faculty-test', slots,
                                            'America/New_York', 'Please interview')
     assert calendar_store.offers_for_application(1, 'student-test')[0]['offer_id'] == offer_id
+    queued = database.claim_next_message_email()
+    assert queued['body'] == 'Please interview'
+    database.finish_message_email(queued['message_id'], sent=True)
     claim = calendar_store.claim_slot(1, offer_id, 'student-test', 0)
     assert claim['student_email'] == 'student-test@example.org'
     calendar_store.finish_booking(offer_id, offer_id)

@@ -131,7 +131,7 @@ def create_offer(application_id, faculty_net_id, slots, zone_name, message):
         conversation = database._conversation(conn, application_id, faculty_net_id, lock=True)
         if not conversation or conversation['faculty_net_id'] != faculty_net_id:
             return None
-        if conversation['status'] == 'rejected':
+        if conversation['status'] in ('accepted', 'rejected'):
             return False
         _expire_offers(conn, application_id)
         if not slots:
@@ -172,7 +172,7 @@ def decline_offer(application_id, offer_id, student_net_id, reason=''):
         conversation = database._conversation(conn, application_id, student_net_id, lock=True)
         if not conversation or conversation['student_net_id'] != student_net_id:
             return None
-        if conversation['status'] == 'rejected':
+        if conversation['status'] in ('accepted', 'rejected'):
             return False
         _expire_offers(conn, application_id)
         row = conn.execute('''SELECT status FROM interview_offers
@@ -199,7 +199,7 @@ def claim_slot(application_id, offer_id, student_net_id, slot_index):
         conversation = database._conversation(conn, application_id, student_net_id, lock=True)
         if not conversation or conversation['student_net_id'] != student_net_id:
             return None
-        if conversation['status'] == 'rejected':
+        if conversation['status'] in ('accepted', 'rejected'):
             return False
         _expire_offers(conn, application_id)
         row = conn.execute('''SELECT offer_id, faculty_net_id, slots_json, zone_name,
@@ -340,7 +340,7 @@ def save_assistant_request(application_id, user_net_id, plan):
         conversation = database._conversation(conn, application_id, user_net_id, lock=True)
         if not conversation:
             return None
-        if conversation['status'] == 'rejected':
+        if conversation['status'] in ('accepted', 'rejected'):
             return False
         _expire_offers(conn, application_id)
         active = conn.execute('''SELECT 1 FROM interview_offers WHERE application_id = ?
@@ -397,7 +397,7 @@ def claim_assistant_request(application_id):
             return None
         conversation = database._conversation(
             conn, application_id, row['faculty_net_id'], lock=True)
-        if not conversation or conversation['status'] == 'rejected':
+        if not conversation or conversation['status'] in ('accepted', 'rejected'):
             return None
         _expire_offers(conn, application_id)
         active = conn.execute('''SELECT offer_id FROM interview_offers

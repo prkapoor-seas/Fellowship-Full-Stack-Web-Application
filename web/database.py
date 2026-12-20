@@ -122,18 +122,16 @@ def create_application_message(application_id, sender_net_id, body):
         conversation = _conversation(conn, application_id, sender_net_id, lock=True)
         if conversation is None:
             return None
-        if conversation['status'] == 'rejected':
+        if conversation['status'] in ('accepted', 'rejected'):
             return False
         recipient_net_id = (conversation['faculty_net_id']
                             if sender_net_id == conversation['student_net_id']
                             else conversation['student_net_id'])
-        email_status = ('skipped' if recipient_net_id == conversation['faculty_net_id']
-                        else 'pending')
         cursor = conn.execute('''
             INSERT INTO application_messages
                 (application_id, sender_net_id, recipient_net_id, body, email_status)
-            VALUES (?, ?, ?, ?, ?) RETURNING message_id
-        ''', (application_id, sender_net_id, recipient_net_id, body, email_status))
+            VALUES (?, ?, ?, ?, 'skipped') RETURNING message_id
+        ''', (application_id, sender_net_id, recipient_net_id, body))
         message_id = cursor.fetchone()['message_id']
         conn.commit()
         return message_id

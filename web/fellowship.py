@@ -7,6 +7,7 @@ import uuid
 import json
 import hashlib
 import random
+import re
 import secrets
 import hmac
 import logging
@@ -51,6 +52,7 @@ import requests
 import calendar_agent
 import calendar_store
 import calendar_assistant
+import message_assistant
 from bs4 import BeautifulSoup
 from resume_insights_chain import (
     AI_PROMPT_VERSION,
@@ -82,6 +84,7 @@ AI_RATE_LIMITS = {
     'faculty_insights': (10, 60),
     'student_recommendations': (3, 60 * 60),
     'fellowship_description': (10, 60 * 60),
+    'message_reply': (15, 60 * 60),
     'calendar_offer_draft': (15, 60 * 60),
 }
 
@@ -429,19 +432,24 @@ def faculty_all_applicants():
 @app.route('/faculty/applications/<int:application_id>/decision', methods=['POST'])
 @role_required('faculty')
 def decide_application(application_id):
+    from_messages = request.form.get('source') == 'messages'
+    destination = (url_for('application_messages', application_id=application_id)
+                   if from_messages else url_for('faculty_all_applicants'))
+    if from_messages and not _valid_message_csrf():
+        return 'Invalid form token', 400
     decision = request.form.get('decision', '').lower()
     if decision not in {'accepted', 'rejected'}:
         flash("Choose Accept or Reject.", "danger")
-        return redirect(url_for('faculty_all_applicants'))
+        return redirect(destination)
 
     application = get_application_decision_details(application_id, current_user.net_id)
     if not application:
         flash("Application not found or you do not have permission to update it.", "danger")
-        return redirect(url_for('faculty_all_applicants'))
+        return redirect(destination)
 
     if application['status'] in {'accepted', 'rejected'}:
         flash("This application already has a final decision and cannot be changed.", "warning")
-        return redirect(url_for('faculty_all_applicants'))
+        return redirect(destination)
 
     if update_application_status(application_id, current_user.net_id, decision):
         flash(f"Application {decision}.", "success")
@@ -456,7 +464,7 @@ def decide_application(application_id):
     else:
         flash("Application not found or you do not have permission to update it.", "danger")
 
-    return redirect(url_for('faculty_all_applicants'))
+    return redirect(destination)
 
 
 @app.route('/faculty/applications/<int:application_id>/notify-acceptance', methods=['POST'])
@@ -710,11 +718,31 @@ def _valid_message_csrf():
 
 def _latest_student_availability_note(conversation):
     prefix = 'Interview times declined. Please propose new times.'
-    for message in reversed(conversation['messages']):
-        if (message['sender_net_id'] == conversation['student_net_id']
-                and message['body'].startswith(prefix)):
-            return message['body'].partition('Note from student: ')[2].strip()
-    return ''
+    relevant = []
+    for message in conversation['messages'][-12:]:
+        if message['sender_net_id'] != conversation['student_net_id']:
+            continue
+        body = message['body'].strip()
+        if body.startswith(prefix):
+            note = body.partition('Note from student: ')[2].strip()
+            if note:
+                relevant.append(note)
+        elif (re.search(r'\b(?:available|free|open|can (?:do|meet)|'
+                        r'could (?:do|meet)|works?|good for me|how about|'
+                        r'after|post|from|between|busy|cannot meet|can.t meet)\b',
+                        body, re.IGNORECASE)
+              and re.search(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|'
+                            r'\d{1,2}(?:st|nd|rd|th)|'
+                            r'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|'
+                            r'jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|'
+                            r'oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|'
+                            r'mon(?:day)?|tues(?:day)?|wed(?:nesday)?|'
+                            r'thurs(?:day)?|fri(?:day)?|satur(?:day)?|sun(?:day)?)\b',
+                            body, re.IGNORECASE)):
+            relevant.append(body)
+    relevant = relevant[-4:]
+    return ('\n\n'.join(f'Message {index}: {body}' for index, body in enumerate(relevant, 1))
+            if len(relevant) > 1 else (relevant[0] if relevant else ''))
 
 
 @app.route('/messages')
@@ -732,8 +760,8 @@ def application_messages(application_id):
     if request.method == 'POST':
         if not _valid_message_csrf():
             return 'Invalid form token', 400
-        if conversation['status'] == 'rejected':
-            flash('This application was rejected, so the conversation is closed.', 'warning')
+        if conversation['status'] in ('accepted', 'rejected'):
+            flash('This application has a final decision, so the conversation is closed.', 'warning')
             return redirect(url_for('application_messages', application_id=application_id))
         try:
             message_id = create_application_message(
@@ -743,15 +771,67 @@ def application_messages(application_id):
             flash(str(error), 'danger')
             return redirect(url_for('application_messages', application_id=application_id))
         if message_id is False:
-            flash('This application was rejected, so the conversation is closed.', 'warning')
+            flash('This application has a final decision, so the conversation is closed.', 'warning')
         elif message_id is None:
             return 'Conversation not found', 404
         elif current_user.net_id == conversation['student_net_id']:
             flash('Message sent to the faculty inbox.', 'success')
         else:
-            flash('Message sent. The email copy to the student is queued.', 'success')
+            flash('Message sent to the student inbox.', 'success')
         return redirect(url_for('application_messages', application_id=application_id))
     return _render_application_messages(conversation)
+
+
+@app.post('/messages/<int:application_id>/assistant/suggest')
+@role_required('student', 'faculty')
+def suggest_message_reply(application_id):
+    if not _valid_message_csrf():
+        return jsonify(error='Refresh the conversation and try again.'), 400
+    conversation = get_application_conversation(application_id, current_user.net_id)
+    if conversation is None:
+        return jsonify(error='Conversation not found.'), 404
+    if conversation['status'] in ('accepted', 'rejected'):
+        return jsonify(error='This conversation is closed.'), 409
+
+    instruction = request.form.get('instruction', '').strip()
+    draft = request.form.get('draft', '').strip()
+    if not instruction or len(instruction) > 500 or len(draft) > 5000:
+        return jsonify(error='Use up to 500 characters for your request and 5000 for the draft.'), 400
+
+    offers = calendar_store.offers_for_application(application_id, current_user.net_id)
+    state = calendar_store.scheduling_state(offers)
+    context = {
+        'role': current_user.role,
+        'recipient_role': 'faculty' if current_user.role == 'student' else 'student',
+        'user_name': (conversation['student_name'] if current_user.role == 'student'
+                      else conversation['faculty_name']),
+        'recipient_name': (conversation['faculty_name'] if current_user.role == 'student'
+                           else conversation['student_name']),
+        'fellowship': conversation['fellowship_name'],
+        'application_status': conversation['status'], 'interview_status': state,
+        'thread': [{'from': 'me' if m['sender_net_id'] == current_user.net_id else 'other participant',
+                    'text': m['body'][:1200]} for m in conversation['messages'][-8:]],
+        'current_draft': draft, 'instruction': instruction,
+    }
+    key = _ai_cache_key('message_reply_v4', b'', {
+        'user': current_user.net_id, 'application': application_id, 'context': context})
+    result = get_cached_ai_result(key)
+    if result is None:
+        if not os.environ.get('GEMINI_API_KEY'):
+            return jsonify(error='AI drafting is unavailable. You can still write your reply below.'), 503
+        allowed, retry = consume_ai_rate_limit(current_user.net_id, 'message_reply',
+                                              *AI_RATE_LIMITS['message_reply'])
+        if not allowed:
+            return jsonify(error=f'Draft limit reached. Try again in {(retry + 59) // 60} minutes.'), 429
+        try:
+            result = message_assistant.suggest_reply(context)
+        except Exception as exc:
+            app.logger.warning('Message drafting failed (%s)', type(exc).__name__)
+            return jsonify(error='Could not generate a draft. Try again or write your own reply.'), 503
+        cache_ai_result(key, 'message_reply', current_user.net_id, result)
+    target = ('interview-offers' if state != 'ready' else
+              'schedule-interview' if current_user.role == 'faculty' else 'guided-scheduling')
+    return jsonify(**result, scheduling_target=target)
 
 
 def _sync_calendar_meeting(conversation, offers):
@@ -829,7 +909,8 @@ def refresh_interview_calendar(application_id):
     return redirect(url_for('application_messages', application_id=application_id))
 
 
-def _render_application_messages(conversation, preview=None, calendar_form=None):
+def _render_application_messages(conversation, preview=None, calendar_form=None,
+                                 calendar_error=None):
     if preview is None and current_user.role == 'faculty':
         stored = session.get('interview_preview')
         if (stored and stored.get('application_id') == conversation['application_id']
@@ -849,7 +930,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
         preview = None
         session.pop('interview_preview', None)
     availability_error = False
-    if (current_user.role == 'student' and conversation['status'] != 'rejected'
+    if (current_user.role == 'student' and conversation['status'] not in ('accepted', 'rejected')
             and offers):
         availability_error = _refresh_offer_availability(
             offers, conversation['faculty_net_id'])
@@ -873,10 +954,9 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                            calendar_scheduling_state=scheduling_state,
                            student_availability_note=(
                                _latest_student_availability_note(conversation)
-                               if scheduling_state == 'ready' and any(
-                                   offer['status'] == 'declined' for offer in offers or [])
-                               else ''),
+                               if scheduling_state == 'ready' else ''),
                            calendar_form=calendar_form or {},
+                           calendar_error=calendar_error,
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
                            calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
@@ -1080,7 +1160,7 @@ def preview_interview_offer(application_id):
     conversation = get_application_conversation(application_id, current_user.net_id)
     if not conversation or conversation['faculty_net_id'] != current_user.net_id:
         return 'Conversation not found', 404
-    if conversation['status'] == 'rejected':
+    if conversation['status'] in ('accepted', 'rejected'):
         return 'Conversation closed', 409
     if calendar_store.scheduling_state(
             calendar_store.offers_for_application(application_id, current_user.net_id)) != 'ready':
@@ -1097,7 +1177,15 @@ def preview_interview_offer(application_id):
     slot_count = request.form.get('slot_count', '3')
     zone_name = request.form.get('zone_name', 'America/New_York')
     instruction = request.form.get('instruction', '')[:500]
-    analyze_student_note = request.form.get('analyze_student_note') == '1'
+    note = _latest_student_availability_note(conversation)
+    mentions_student_availability = bool(re.search(
+        r'\bstudent(?:.s)? (?:provided |stated |suggested )?'
+        r'(?:availability|message|reply|times)\b',
+        instruction, re.IGNORECASE))
+    analyze_student_note = (request.form.get('analyze_student_note') == '1'
+                            or (bool(note) and bool(instruction)
+                                and not start_date and not end_date)
+                            or (mentions_student_availability and bool(note)))
     calendar_form = {'start_date': start_date, 'end_date': end_date,
                      'duration': duration, 'slot_count': slot_count, 'zone_name': zone_name,
                      'instruction': instruction}
@@ -1108,14 +1196,15 @@ def preview_interview_offer(application_id):
         use_ai = False
         plan_cache_key = None
         availability_windows = None
+        if mentions_student_availability and not note:
+            raise calendar_agent.CalendarError(
+                'No student availability is in recent messages. Ask the student for times '
+                'or have them connect Google Calendar, then try again.')
         if not analyze_student_note and bool(start_date) != bool(end_date):
             raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
         if analyze_student_note:
-            note = _latest_student_availability_note(conversation)
-            if not note or not any(
-                    offer['status'] == 'declined' for offer in
-                    calendar_store.offers_for_application(application_id, current_user.net_id)):
-                raise calendar_agent.CalendarError('No student availability note is ready to analyze.')
+            if not note:
+                raise calendar_agent.CalendarError('No student availability message is ready to analyze.')
             if not os.environ.get('GEMINI_API_KEY'):
                 raise calendar_agent.CalendarError('AI availability analysis is unavailable.')
             local_today = datetime.now(ZoneInfo(zone_name)).date().isoformat()
@@ -1146,6 +1235,27 @@ def preview_interview_offer(application_id):
             calendar_form['zone_name'] = zone_name
             availability_windows = calendar_agent.validate_student_windows(
                 availability_windows, zone_name)
+            duration_match = re.search(r'\b(15|30|45|60)\s*(?:minutes?|mins?)\b',
+                                       instruction, re.IGNORECASE)
+            if duration_match:
+                duration = int(duration_match.group(1))
+            count_match = re.search(r'\b(\d+)\s+(?:interview\s+)?'
+                                    r'(?:slots?|times?|options?)\b', instruction, re.IGNORECASE)
+            if count_match:
+                slot_count = calendar_agent.validate_slot_count(count_match.group(1))
+            calendar_form['duration'] = duration
+            calendar_form['slot_count'] = slot_count
+            local_today = datetime.now(ZoneInfo(zone_name)).date()
+            requested_start = calendar_agent.requested_start_date(instruction, local_today)
+            requested_end = (local_today + timedelta(days=7)
+                             if re.search(r'\bnext week\b', instruction, re.IGNORECASE)
+                             else None)
+            availability_windows = [window for window in availability_windows
+                                    if (not requested_start or window['date'] >= requested_start.isoformat())
+                                    and (not requested_end or window['date'] <= requested_end.isoformat())]
+            if not availability_windows:
+                raise calendar_agent.CalendarError(
+                    'No student availability matches the requested date range.')
             start_date = min(window['date'] for window in availability_windows)
             end_date = max(window['date'] for window in availability_windows)
             use_ai = False  # The time analysis is AI-assisted; the offer text is a template.
@@ -1194,31 +1304,38 @@ def preview_interview_offer(application_id):
                 raise calendar_agent.CalendarError('Choose a valid time zone.') from exc
             start_date = first.isoformat()
             end_date = (first + timedelta(days=6)).isoformat()
+        excluded_dates = calendar_agent.excluded_days_in_request(
+            instruction, start_date, end_date)
         # Validate the window before making an external request.
         if availability_windows is not None:
             if not calendar_agent.slots_for_student_windows(
-                    availability_windows, duration, zone_name, [], slot_count=slot_count):
+                    availability_windows, duration, zone_name, [], slot_count=slot_count,
+                    excluded_dates=excluded_dates):
                 raise calendar_agent.CalendarError(
-                    'No interview times match the student’s stated hours and working days.')
+                    'No interview times match the student’s stated hours. Try a shorter interview or ask the student for more availability.')
         else:
             calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [],
-                                            slot_count=slot_count)
+                                            slot_count=slot_count, excluded_dates=excluded_dates)
         zone = ZoneInfo(zone_name)
         begin = datetime.combine(date.fromisoformat(start_date), time.min, zone).astimezone(timezone.utc)
         end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
         busy = calendar_assistant.shared_busy(
             current_user.net_id, conversation['student_net_id'], begin, end)
+        busy.extend(calendar_agent.unavailable_intervals_in_request(
+            instruction, start_date, end_date, zone_name))
         if availability_windows is not None:
             slots = calendar_agent.slots_for_student_windows(
-                availability_windows, duration, zone_name, busy, slot_count=slot_count)
+                availability_windows, duration, zone_name, busy, slot_count=slot_count,
+                excluded_dates=excluded_dates)
         else:
             slots = calendar_agent.slots_for_window(
-                start_date, end_date, duration, zone_name, busy, slot_count=slot_count)
+                start_date, end_date, duration, zone_name, busy, slot_count=slot_count,
+                excluded_dates=excluded_dates)
         if not slots:
             raise calendar_agent.CalendarError(
-                'No free interview times match the student’s availability.'
+                'No shared free time matches the student’s availability. Try a shorter interview or ask the student for more times.'
                 if availability_windows is not None else
-                'No available interview times in that window.')
+                'No available interview times in that window. Try a wider date range or a shorter interview.')
         draft_cache_key = None
         if plan_cache_key and availability_windows is None:
             draft_cache_key = _calendar_cache_key('calendar_message', {
@@ -1244,8 +1361,8 @@ def preview_interview_offer(application_id):
                 cache_ai_result(draft_cache_key, 'calendar_message', current_user.net_id,
                                 {'draft': draft})
     except calendar_agent.CalendarError as error:
-        flash(str(error), 'warning')
-        return _render_application_messages(conversation, calendar_form=calendar_form)
+        return _render_application_messages(conversation, calendar_form=calendar_form,
+                                            calendar_error=str(error))
     session['interview_preview'] = {'application_id': application_id,
                                     'faculty_net_id': current_user.net_id,
                                     'slots': slots, 'zone_name': zone_name,
@@ -1253,6 +1370,15 @@ def preview_interview_offer(application_id):
                                     'start_date': start_date, 'end_date': end_date,
                                     'duration': duration, 'slot_count': slot_count,
                                     'availability_windows': availability_windows,
+                                    'availability_sources': (
+                                        'student messages and both Google Calendars'
+                                        if availability_windows is not None and
+                                        calendar_store.get_connection(conversation['student_net_id'])
+                                        else 'student messages and faculty Google Calendar'
+                                        if availability_windows is not None else
+                                        'both Google Calendars'
+                                        if calendar_store.get_connection(conversation['student_net_id'])
+                                        else 'faculty Google Calendar only'),
                                     'draft': draft}
     return _render_application_messages(conversation, preview=session['interview_preview'],
                                         calendar_form=calendar_form)
