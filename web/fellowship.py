@@ -432,19 +432,24 @@ def faculty_all_applicants():
 @app.route('/faculty/applications/<int:application_id>/decision', methods=['POST'])
 @role_required('faculty')
 def decide_application(application_id):
+    from_messages = request.form.get('source') == 'messages'
+    destination = (url_for('application_messages', application_id=application_id)
+                   if from_messages else url_for('faculty_all_applicants'))
+    if from_messages and not _valid_message_csrf():
+        return 'Invalid form token', 400
     decision = request.form.get('decision', '').lower()
     if decision not in {'accepted', 'rejected'}:
         flash("Choose Accept or Reject.", "danger")
-        return redirect(url_for('faculty_all_applicants'))
+        return redirect(destination)
 
     application = get_application_decision_details(application_id, current_user.net_id)
     if not application:
         flash("Application not found or you do not have permission to update it.", "danger")
-        return redirect(url_for('faculty_all_applicants'))
+        return redirect(destination)
 
     if application['status'] in {'accepted', 'rejected'}:
         flash("This application already has a final decision and cannot be changed.", "warning")
-        return redirect(url_for('faculty_all_applicants'))
+        return redirect(destination)
 
     if update_application_status(application_id, current_user.net_id, decision):
         flash(f"Application {decision}.", "success")
@@ -459,7 +464,7 @@ def decide_application(application_id):
     else:
         flash("Application not found or you do not have permission to update it.", "danger")
 
-    return redirect(url_for('faculty_all_applicants'))
+    return redirect(destination)
 
 
 @app.route('/faculty/applications/<int:application_id>/notify-acceptance', methods=['POST'])
@@ -755,8 +760,8 @@ def application_messages(application_id):
     if request.method == 'POST':
         if not _valid_message_csrf():
             return 'Invalid form token', 400
-        if conversation['status'] == 'rejected':
-            flash('This application was rejected, so the conversation is closed.', 'warning')
+        if conversation['status'] in ('accepted', 'rejected'):
+            flash('This application has a final decision, so the conversation is closed.', 'warning')
             return redirect(url_for('application_messages', application_id=application_id))
         try:
             message_id = create_application_message(
@@ -766,7 +771,7 @@ def application_messages(application_id):
             flash(str(error), 'danger')
             return redirect(url_for('application_messages', application_id=application_id))
         if message_id is False:
-            flash('This application was rejected, so the conversation is closed.', 'warning')
+            flash('This application has a final decision, so the conversation is closed.', 'warning')
         elif message_id is None:
             return 'Conversation not found', 404
         elif current_user.net_id == conversation['student_net_id']:
@@ -785,7 +790,7 @@ def suggest_message_reply(application_id):
     conversation = get_application_conversation(application_id, current_user.net_id)
     if conversation is None:
         return jsonify(error='Conversation not found.'), 404
-    if conversation['status'] == 'rejected':
+    if conversation['status'] in ('accepted', 'rejected'):
         return jsonify(error='This conversation is closed.'), 409
 
     instruction = request.form.get('instruction', '').strip()
@@ -925,7 +930,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None,
         preview = None
         session.pop('interview_preview', None)
     availability_error = False
-    if (current_user.role == 'student' and conversation['status'] != 'rejected'
+    if (current_user.role == 'student' and conversation['status'] not in ('accepted', 'rejected')
             and offers):
         availability_error = _refresh_offer_availability(
             offers, conversation['faculty_net_id'])
@@ -1155,7 +1160,7 @@ def preview_interview_offer(application_id):
     conversation = get_application_conversation(application_id, current_user.net_id)
     if not conversation or conversation['faculty_net_id'] != current_user.net_id:
         return 'Conversation not found', 404
-    if conversation['status'] == 'rejected':
+    if conversation['status'] in ('accepted', 'rejected'):
         return 'Conversation closed', 409
     if calendar_store.scheduling_state(
             calendar_store.offers_for_application(application_id, current_user.net_id)) != 'ready':

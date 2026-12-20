@@ -122,7 +122,7 @@ def create_application_message(application_id, sender_net_id, body):
         conversation = _conversation(conn, application_id, sender_net_id, lock=True)
         if conversation is None:
             return None
-        if conversation['status'] == 'rejected':
+        if conversation['status'] in ('accepted', 'rejected'):
             return False
         recipient_net_id = (conversation['faculty_net_id']
                             if sender_net_id == conversation['student_net_id']

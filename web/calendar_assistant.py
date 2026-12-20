@@ -55,7 +55,7 @@ def propose_for_participant(application_id, user_net_id):
         return None
     # Do not claim a request while either calendar is disconnected.
     conversation = database.get_application_conversation(application_id, user_net_id)
-    if not conversation or conversation['status'] == 'rejected':
+    if not conversation or conversation['status'] in ('accepted', 'rejected'):
         return 'This application cannot schedule an interview.'
     if not calendar_store.get_connection(conversation['faculty_net_id']):
         return 'Faculty must connect Google Calendar first.'

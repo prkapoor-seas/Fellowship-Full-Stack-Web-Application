@@ -2248,6 +2248,11 @@ th.sortable.desc::after {
 .message-retry, .message-delete { margin: 0; }
 .message-delete { border: 0; background: transparent; color: #a12626; text-decoration: underline; cursor: pointer; padding: 0; font: inherit; }
 .message-compose, .message-closed { display: grid; gap: .75rem; padding: 1.25rem; border: 1px solid #dce4ee; border-radius: 12px; background: #fff; }
+.message-decision-panel { margin: 1.25rem 0; padding: 1.25rem 1.5rem; border: 1px solid #dce4ee; border-radius: 12px; background: #fff; }
+.message-decision-panel h2 { margin: 0 0 .5rem; font-size: 1.25rem; }
+.message-decision-panel p { margin: 0 0 1rem; color: #43576a; }
+.message-decision-actions { display: flex; flex-wrap: wrap; gap: .75rem; }
+.message-decision-actions .btn { cursor: pointer; font: inherit; }
 .message-compose label { font-weight: 700; }
 .message-compose textarea { width: 100%; box-sizing: border-box; font: inherit; padding: .85rem; border: 1px solid #bac8d6; border-radius: 8px; resize: vertical; }
 .message-compose p { color: #526675; margin: 0; }

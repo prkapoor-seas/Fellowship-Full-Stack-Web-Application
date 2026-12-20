@@ -24,7 +24,7 @@
         <div>
           <span class="assistant-eyebrow">Interview</span>
           <h2 id="interview-status-heading">
-            {% if conversation.status == 'rejected' %}Conversation closed
+            {% if conversation.status in ('accepted', 'rejected') %}Conversation closed · {{ conversation.status|title }}
             {% elif calendar_scheduling_state == 'booked' %}Interview booked
             {% elif calendar_scheduling_state == 'cancel_pending' %}Cancellation pending
             {% elif calendar_scheduling_state == 'booking' %}Booking in progress
@@ -43,7 +43,7 @@
           <p>Connect your calendar to help find times that work for both people.</p>
           {% endif %}
         </div>
-        {% if conversation.status != 'rejected' %}
+        {% if conversation.status not in ('accepted', 'rejected') %}
           {% if calendar_scheduling_state != 'ready' %}
           <a class="btn btn--secondary" href="#interview-offers">{{ 'Choose a time' if current_user.role == 'student' and calendar_scheduling_state == 'offered' else 'Review interview' }}</a>
           {% elif current_user.role == 'faculty' %}
@@ -85,8 +85,20 @@
         <p class="no-results">No messages yet. Start the conversation below.</p>
         {% endfor %}
       </div>
-      {% if conversation.status == 'rejected' %}
-      <p class="message-closed" role="status">This application was rejected. The conversation is closed and neither person can send more messages.</p>
+      {% if current_user.role == 'faculty' and conversation.status == 'applied' %}
+      <section class="message-decision-panel" aria-labelledby="message-decision-heading">
+        <h2 id="message-decision-heading">Decide this application</h2>
+        <p>Accept or reject {{ conversation.student_name }}. Your decision is final and closes this conversation to new messages and interview offers.</p>
+        <form method="post" action="{{ url_for('decide_application', application_id=conversation.application_id) }}" class="message-decision-actions" onsubmit="return confirm('This decision is final and will close the conversation. Continue?');">
+          <input type="hidden" name="source" value="messages" />
+          <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+          <button class="btn btn--primary" type="submit" name="decision" value="accepted">Accept student</button>
+          <button class="btn btn--danger" type="submit" name="decision" value="rejected">Reject student</button>
+        </form>
+      </section>
+      {% endif %}
+      {% if conversation.status in ('accepted', 'rejected') %}
+      <p class="message-closed" role="status">This application was {{ conversation.status }}. The decision is final, and this conversation is closed to new messages and interview offers.</p>
       {% else %}
       <form method="post" action="{{ url_for('application_messages', application_id=conversation.application_id) }}" class="message-compose">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -109,7 +121,7 @@
         <button class="btn btn--primary" type="submit">Send message</button>
       </form>
       {% endif %}
-      {% if current_user.role == 'faculty' and conversation.status != 'rejected' %}
+      {% if current_user.role == 'faculty' and conversation.status not in ('accepted', 'rejected') %}
       <details class="assistant-manual assistant-advanced" id="schedule-interview" {% if calendar_form.get('instruction') or calendar_preview or calendar_error %}open{% endif %}>
         <summary>Propose interview times</summary>
       <section class="interview-panel schedule-assistant" aria-label="Schedule an interview">
@@ -239,7 +251,7 @@
       </section>
       </details>
       {% endif %}
-      {% if conversation.status != 'rejected' %}
+      {% if conversation.status not in ('accepted', 'rejected') %}
       <details class="interview-panel guided-assistant" id="guided-scheduling">
         <summary>{{ 'Connect my calendar for scheduling' if current_user.role == 'student' else 'Optional: schedule with both Google Calendars' }}</summary>
         <p class="requested-duration" role="status"></p>
@@ -322,11 +334,14 @@
         {% endif %}
         {% for offer in interview_offers %}
         <div class="interview-offer">
-          {% if offer.status == 'booked' %}
+          {% if conversation.status in ('accepted', 'rejected') and offer.status in ('offered', 'booking') %}
+            <strong>Offer closed by final decision</strong>
+            <p>These times can no longer be selected.</p>
+          {% elif offer.status == 'booked' %}
             <strong class="interview-status interview-status--booked">Interview booked</strong>
             <p>{{ format_calendar_slot(offer.slots[offer.selected_index], offer.zone_name) }}</p>
             <div class="interview-actions">
-            {% if conversation.status != 'rejected' %}
+            {% if conversation.status not in ('accepted', 'rejected') %}
             <form method="post" action="{{ url_for('reschedule_interview', application_id=conversation.application_id, offer_id=offer.offer_id) }}"
                   onsubmit="return confirm('Rescheduling cancels the current Google Calendar event first. Continue?');">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -351,7 +366,7 @@
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <button type="submit" class="btn btn--secondary">Retry cancellation</button>
             </form>
-            {% if conversation.status != 'rejected' %}
+            {% if conversation.status not in ('accepted', 'rejected') %}
             <form method="post" action="{{ url_for('reschedule_interview', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
               <button type="submit" class="btn btn--secondary">Retry rescheduling</button>
@@ -364,7 +379,7 @@
             </div>
           {% elif offer.status == 'booking' %}
             <strong>Booking in progress</strong>
-            {% if current_user.role == 'student' and conversation.status != 'rejected'
+            {% if current_user.role == 'student' and conversation.status not in ('accepted', 'rejected')
                   and offer.booking_started_at and calendar_now_epoch - offer.booking_started_at >= 60 %}
             <form method="post" action="{{ url_for('book_interview_slot', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
@@ -390,7 +405,7 @@
               <span>{{ format_calendar_slot(slot, offer.zone_name) }}</span>
               {% if slot.start <= calendar_now %}<span>Time passed</span>
               {% elif current_user.role == 'student' and offer.available_slots is defined and not offer.available_slots[loop.index0] %}<span>No longer available</span>
-              {% elif current_user.role == 'student' and conversation.status != 'rejected' %}
+              {% elif current_user.role == 'student' and conversation.status not in ('accepted', 'rejected') %}
               <form method="post" action="{{ url_for('book_interview_slot', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
                 <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
                 <input type="hidden" name="slot_index" value="{{ loop.index0 }}" />
@@ -399,7 +414,7 @@
               {% endif %}
             </div>
             {% endfor %}
-            {% if current_user.role == 'student' and conversation.status != 'rejected' %}
+            {% if current_user.role == 'student' and conversation.status not in ('accepted', 'rejected') %}
             <details class="interview-decline">
               <summary>None of these times work?</summary>
               <form method="post" action="{{ url_for('decline_interview_offer', application_id=conversation.application_id, offer_id=offer.offer_id) }}">
@@ -431,7 +446,7 @@
       });
     </script>
     {% endif %}
-    {% if current_user.role == 'faculty' and conversation.status != 'rejected' and calendar_connected %}
+    {% if current_user.role == 'faculty' and conversation.status not in ('accepted', 'rejected') and calendar_connected %}
     <script>
       window.addEventListener('DOMContentLoaded', function () {
         const select = document.getElementById('interview-zone');
