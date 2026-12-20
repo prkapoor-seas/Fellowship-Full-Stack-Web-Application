@@ -198,6 +198,38 @@ def validate_slot_count(slot_count):
     return count
 
 
+INTERVIEW_DURATION_PATTERN = re.compile(
+    r'\b(?:'
+    r'(?P<before>15|30|45|60)\s*[- ]?\s*(?:minutes?|mins?)\s+'
+    r'(?:interview|meeting|call|slots?)|'
+    r'(?:interview|meeting|call|slots?)(?:\s+(?:length|duration|for|of|will be|'
+    r'should be|is|lasting))?\s*:?\s*'
+    r'(?P<after>15|30|45|60)\s*[- ]?\s*(?:minutes?|mins?)|'
+    r'(?:interview\s+)?(?:length|duration)\s*(?:of|is|:)?\s*'
+    r'(?P<length>15|30|45|60)\s*[- ]?\s*(?:minutes?|mins?)'
+    r')\b', re.IGNORECASE)
+
+
+def interview_minutes_in_text(text):
+    match = INTERVIEW_DURATION_PATTERN.search(text or '')
+    return int(next(group for group in match.groups() if group)) if match else None
+
+
+def faculty_interview_minutes(conversation, after_message_id=0):
+    """Read the latest explicit length from faculty-written conversation context."""
+    for message in reversed(conversation['messages']):
+        if (message['sender_net_id'] != conversation['faculty_net_id']
+                or message['message_id'] <= after_message_id):
+            continue
+        body = message['body']
+        if 'Interview length:' in body and 'Available times:' in body:
+            continue  # A generated offer is not a new faculty preference.
+        duration = interview_minutes_in_text(body)
+        if duration:
+            return duration
+    return None
+
+
 def excluded_days_in_request(instruction, start_date, end_date):
     """Honor explicit unavailable day numbers inside the selected search window."""
     first, last = date.fromisoformat(start_date), date.fromisoformat(end_date)

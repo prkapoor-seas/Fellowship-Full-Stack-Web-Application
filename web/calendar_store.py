@@ -340,7 +340,7 @@ def create_offer(application_id, faculty_net_id, slots, zone_name, message,
              datetime.fromtimestamp(expiry, timezone.utc).isoformat()))
         conn.execute('''INSERT INTO application_messages
             (application_id, sender_net_id, recipient_net_id, body, email_status)
-            VALUES (?, ?, ?, ?, 'pending')''',
+            VALUES (?, ?, ?, ?, 'skipped')''',
             (application_id, faculty_net_id, conversation['student_net_id'], message))
         conn.commit()
     return offer_id
@@ -512,8 +512,7 @@ def finish_cancellation(application_id, offer_id, user_net_id):
         conn.execute('''INSERT INTO application_messages
             (application_id, sender_net_id, recipient_net_id, body, email_status)
             VALUES (?, ?, ?, ?, ?)''',
-            (application_id, actor, recipient, body,
-             'skipped' if actor == conversation['student_net_id'] else 'pending'))
+            (application_id, actor, recipient, body, 'skipped'))
         conn.commit()
         return True
 
@@ -569,7 +568,7 @@ def save_assistant_request(application_id, user_net_id, plan):
                 and not student_connected and not previous_invitation):
             conn.execute('''INSERT INTO application_messages
                 (application_id, sender_net_id, recipient_net_id, body, email_status)
-                VALUES (?, ?, ?, ?, 'pending')''',
+                VALUES (?, ?, ?, ?, 'skipped')''',
                 (application_id, conversation['faculty_net_id'],
                  conversation['student_net_id'], invitation))
         conn.commit()

@@ -50,7 +50,7 @@ def test_student_connects_read_only_and_assistant_proposes_without_ai(
     invite = database.get_application_conversation(100, 'faculty1')['messages'][-1]
     assert 'Connect my calendar' in invite['body']
     assert invite['recipient_net_id'] == 'student1'
-    assert invite['email_status'] == 'pending'
+    assert invite['email_status'] == 'skipped'
     client.post('/messages/100/assistant/setup', data={
         'csrf_token': token, 'duration': '45', 'slot_count': '3',
         'days_ahead': '7', 'zone_name': 'America/New_York'})
@@ -77,7 +77,28 @@ def test_student_connects_read_only_and_assistant_proposes_without_ai(
     assert offer['expires_at']
     conversation = database.get_application_conversation(100, 'student1')
     assert 'Scheduling assistant for Casey Faculty' in conversation['messages'][-1]['body']
-    assert conversation['messages'][-1]['email_status'] == 'pending'
+    assert conversation['messages'][-1]['email_status'] == 'skipped'
+
+
+def test_later_faculty_message_updates_waiting_assistant_duration(tmp_path, monkeypatch):
+    _database(tmp_path, monkeypatch)
+    calendar_store.save_connection('faculty1', 'faculty-token')
+    calendar_store.save_connection('student1', 'student-token', 'student')
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda encrypted, *args, **kwargs: encrypted)
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args, **kwargs: [])
+    assert calendar_store.save_assistant_request(100, 'faculty1', {
+        'duration': 30, 'slot_count': 3, 'days_ahead': 7,
+        'zone_name': 'America/New_York', 'duration_context_message_id': 0})
+    database.create_application_message(100, 'faculty1',
+                                        'Let us make this a 45-minute interview.')
+    assert calendar_assistant.propose_for_participant(100, 'student1') is None
+    offer = calendar_store.offers_for_application(100, 'student1')[0]
+    slot = offer['slots'][0]
+    assert (datetime.fromisoformat(slot['end'])
+            - datetime.fromisoformat(slot['start'])).total_seconds() == 45 * 60
+    message = database.get_application_conversation(100, 'student1')['messages'][-1]
+    assert 'Interview length: 45 minutes.' in message['body']
+    assert message['email_status'] == 'skipped'
 
 
 def test_shared_busy_excludes_student_calendar_times(tmp_path, monkeypatch):

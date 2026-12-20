@@ -180,6 +180,7 @@
           {% if calendar_error %}<p class="interview-inline-error" id="interview-error" role="alert">{{ calendar_error }}</p>{% endif %}
           <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}" {% if calendar_error %}aria-describedby="interview-error"{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+            <input type="hidden" name="assistant_duration" value="{{ calendar_form.get('assistant_duration', '') }}" />
             {% if student_availability_note %}
             <div class="assistant-student-note">
               <strong>Student availability from Messages</strong>
@@ -191,18 +192,13 @@
             {% if calendar_ai_available %}
             <div class="assistant-prompt">
               <label for="interview-instruction">What interview times should I find?</label>
-              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week for a 30-minute interview">{{ calendar_form.get('instruction', '') }}</textarea>
+              <textarea id="interview-instruction" name="instruction" maxlength="500" rows="3" placeholder="For example: Find 5 interview slots in the next week">{{ calendar_form.get('instruction', '') }}</textarea>
               <p>“Next week” searches from today through seven days from today. Add “starting December 15” to skip earlier days. Leave this blank to search the next seven days.</p>
             </div>
             {% else %}
             <p class="assistant-no-ai">AI scheduling requests need a Gemini API key. You can still search your Google Calendar by date.</p>
             {% endif %}
             <div class="assistant-controls">
-              <label>Interview length
-                <select name="duration">
-                  {% for minutes in (15, 30, 45, 60) %}<option value="{{ minutes }}" {% if calendar_form.get('duration', '30')|string == minutes|string %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}
-                </select>
-              </label>
               <label>Number of times
                 <select name="slot_count">
                   {% for count in range(1, 11) %}<option value="{{ count }}" {% if calendar_form.get('slot_count', '3')|string == count|string %}selected{% endif %}>{{ count }}</option>{% endfor %}
@@ -217,6 +213,7 @@
                 </select>
               </label>
             </div>
+            <p class="assistant-zone-note">Interview length: <span data-interview-duration>{{ interview_duration }}</span> minutes. The latest length in your message or request takes priority; otherwise the default is 30 minutes.</p>
             <p class="assistant-zone-note">Suggested times use this time zone, which may differ from the time zone shown in Google Calendar.</p>
             <details class="assistant-manual" {% if calendar_form.get('start_date') or calendar_form.get('end_date') or not calendar_ai_available %}open{% endif %}>
               <summary>Choose exact dates instead</summary>
@@ -328,12 +325,13 @@
             {% if assistant_request and assistant_request.status == 'waiting_student' and not student_calendar_connected %}<p>Waiting for the student to connect. The assistant will propose times automatically when they do.</p>{% endif %}
             <form method="post" action="{{ url_for('setup_interview_assistant', application_id=conversation.application_id) }}" class="interview-form">
               <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+              <input type="hidden" name="assistant_duration" value="" />
               <div class="assistant-controls">
-                <label>Interview length <select name="duration">{% for minutes in (15,30,45,60) %}<option value="{{ minutes }}" {% if (assistant_request.plan.duration if assistant_request else 30) == minutes %}selected{% endif %}>{{ minutes }} minutes</option>{% endfor %}</select></label>
                 <label>Number of options <select name="slot_count">{% for count in range(1,6) %}<option value="{{ count }}" {% if (assistant_request.plan.slot_count if assistant_request else 3) == count %}selected{% endif %}>{{ count }}</option>{% endfor %}</select></label>
                 <label>Search window <select name="days_ahead"><option value="7" {% if (assistant_request.plan.days_ahead if assistant_request else 7) == 7 %}selected{% endif %}>Next 7 days</option><option value="14" {% if assistant_request and assistant_request.plan.days_ahead == 14 %}selected{% endif %}>Next 14 days</option></select></label>
                 <label>Time zone <select name="zone_name">{% for zone,label in [('America/New_York','Eastern'),('America/Chicago','Central'),('America/Denver','Mountain'),('America/Los_Angeles','Pacific')] %}<option value="{{ zone }}" {% if (assistant_request.plan.zone_name if assistant_request else 'America/New_York') == zone %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
               </div>
+              <p class="assistant-zone-note">Interview length: <span data-interview-duration>{{ interview_duration }}</span> minutes, based on your recent message when one states a length.</p>
               <p>After the student connects, the assistant checks both calendars and proposes times. Use the form above when you want to review an invitation before sending it.</p>
               <button class="btn btn--primary" type="submit">{{ 'Update preferences' if assistant_request and assistant_request.status == 'waiting_student' else 'Start guided scheduling' }}</button>
             </form>

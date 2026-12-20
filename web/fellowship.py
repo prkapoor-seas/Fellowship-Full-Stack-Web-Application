@@ -767,6 +767,20 @@ def _latest_student_availability_note(conversation):
             if len(relevant) > 1 else (relevant[0] if relevant else ''))
 
 
+def _preferred_interview_duration(conversation, instruction='',
+                                  suggested_duration=None, fallback=30):
+    """Use an explicit request, then the latest faculty message about length."""
+    requested = calendar_agent.interview_minutes_in_text(instruction)
+    if requested:
+        return requested
+    if str(suggested_duration) in ('15', '30', '45', '60'):
+        return int(suggested_duration)
+    from_messages = calendar_agent.faculty_interview_minutes(conversation)
+    if from_messages:
+        return from_messages
+    return int(fallback) if str(fallback) in ('15', '30', '45', '60') else 30
+
+
 @app.route('/messages')
 @role_required('student', 'faculty')
 def messages_inbox():
@@ -1015,6 +1029,11 @@ def _render_application_messages(conversation, preview=None, calendar_form=None,
                                _latest_student_availability_note(conversation)
                                if scheduling_state == 'ready' else ''),
                            calendar_form=calendar_form or {},
+                           interview_duration=_preferred_interview_duration(
+                               conversation, (calendar_form or {}).get('instruction', ''),
+                               (calendar_form or {}).get('assistant_duration'),
+                               fallback=(assistant_request['plan']['duration']
+                                         if assistant_request else 30)),
                            calendar_error=calendar_error,
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
@@ -1106,7 +1125,14 @@ def setup_interview_assistant(application_id):
         flash('Connect Google Calendar before enabling the assistant.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
     try:
-        plan = calendar_assistant.validate_plan(request.form)
+        previous = calendar_store.assistant_request(application_id, current_user.net_id)
+        duration = _preferred_interview_duration(
+            conversation, suggested_duration=request.form.get('assistant_duration'),
+            fallback=previous['plan']['duration'] if previous else 30)
+        plan = calendar_assistant.validate_plan({**request.form, 'duration': duration})
+        plan['duration_context_message_id'] = max(
+            (message['message_id'] for message in conversation['messages']
+             if message['sender_net_id'] == conversation['faculty_net_id']), default=0)
     except calendar_agent.CalendarError as error:
         flash(str(error), 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
@@ -1195,9 +1221,11 @@ def preview_interview_offer(application_id):
         flash('Connect Google Calendar first.', 'warning')
         return redirect(url_for('application_messages', application_id=application_id))
     form = {key: request.form.get(key, '') for key in (
-        'start_date', 'end_date', 'duration', 'slot_count', 'zone_name',
-        'instruction', 'analyze_student_note')}
+        'start_date', 'end_date', 'slot_count', 'zone_name',
+        'instruction', 'analyze_student_note', 'assistant_duration')}
     form['instruction'] = form['instruction'][:500]
+    form['duration'] = str(_preferred_interview_duration(
+        conversation, form['instruction'], form['assistant_duration']))
     generation = calendar_store.request_preview(application_id, current_user.net_id, form)
     if not generation:
         flash('An interview offer is already active.', 'warning')
@@ -1222,7 +1250,9 @@ def build_interview_preview(application_id, faculty_net_id, form):
         raise calendar_agent.CalendarError('Another interview offer is already active.')
     start_date = form.get('start_date', '')
     end_date = form.get('end_date', '')
-    duration = form.get('duration') or '30'
+    duration = _preferred_interview_duration(
+        conversation, form.get('instruction', ''), form.get('assistant_duration'),
+        fallback=form.get('duration') or 30)
     slot_count = form.get('slot_count') or '3'
     zone_name = form.get('zone_name') or 'America/New_York'
     instruction = (form.get('instruction') or '')[:500]
@@ -1280,10 +1310,6 @@ def build_interview_preview(application_id, faculty_net_id, form):
             zone_name = analyzed_zone
             availability_windows = calendar_agent.validate_student_windows(
                 availability_windows, zone_name)
-            duration_match = re.search(r'\b(15|30|45|60)\s*(?:minutes?|mins?)\b',
-                                       instruction, re.IGNORECASE)
-            if duration_match:
-                duration = int(duration_match.group(1))
             count_match = re.search(r'\b(\d+)\s+(?:interview\s+)?'
                                     r'(?:slots?|times?|options?)\b', instruction, re.IGNORECASE)
             if count_match:
@@ -1334,10 +1360,14 @@ def build_interview_preview(application_id, faculty_net_id, form):
                         'or choose exact dates below.')
                 start_date, end_date, duration, slot_count = calendar_agent.interpret_request(
                     instruction, zone_name, duration, slot_count)
+                duration = _preferred_interview_duration(
+                    conversation, instruction, form.get('assistant_duration'), fallback=duration)
                 cache_ai_result(plan_cache_key, 'calendar_plan', faculty_net_id, {
                     'start_date': start_date, 'end_date': end_date, 'duration': duration,
                     'slot_count': slot_count,
                 })
+            duration = _preferred_interview_duration(
+                conversation, instruction, form.get('assistant_duration'), fallback=duration)
         elif not start_date and not end_date:
             try:
                 first = datetime.now(ZoneInfo(zone_name)).date() + timedelta(days=1)

@@ -25,6 +25,57 @@ def _run_preview(client, form):
     return client.get('/messages/100')
 
 
+def test_recent_faculty_message_sets_duration_for_both_scheduling_flows(
+        client, tmp_path, monkeypatch):
+    path = tmp_path / 'message-duration.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    monkeypatch.setenv('GOOGLE_CLIENT_ID', 'test-client')
+    monkeypatch.setenv('GOOGLE_CLIENT_SECRET', 'test-secret')
+    monkeypatch.setenv('GOOGLE_OAUTH_REDIRECT_URI', 'http://localhost:8080/calendar/callback')
+    monkeypatch.setenv('CALENDAR_TOKEN_KEY', Fernet.generate_key().decode())
+    calendar_store.save_connection('faculty1', calendar_agent.cipher().encrypt(b'refresh').decode())
+    monkeypatch.setattr(calendar_agent, 'access_token', lambda *args: 'access-token')
+    monkeypatch.setattr(calendar_agent, 'busy_periods', lambda *args: [])
+    database.create_application_message(100, 'faculty1',
+                                        'Let us schedule a 45-minute interview.')
+    _login(client, monkeypatch, 'faculty1', 'faculty')
+    page = client.get('/messages/100').data
+    assert b'data-interview-duration>45</span> minutes' in page
+    assert b'<select name="duration">' not in page
+
+    client.post('/messages/100/assistant/setup', data={
+        'csrf_token': _csrf(client), 'duration': '15', 'slot_count': '3',
+        'days_ahead': '7', 'zone_name': 'America/New_York'})
+    assert calendar_store.assistant_request(100, 'faculty1')['plan']['duration'] == 45
+    assert database.get_application_conversation(100, 'student1')['messages'][-1]['email_status'] == 'skipped'
+
+    first = date.today() + timedelta(days=1)
+    while first.weekday() >= 5:
+        first += timedelta(days=1)
+    response = _run_preview(client, {
+        'csrf_token': _csrf(client), 'start_date': first.isoformat(),
+        'end_date': first.isoformat(), 'duration': '15',
+        'zone_name': 'America/New_York'})
+    assert response.status_code == 200
+    assert calendar_store.get_preview(100, 'faculty1')['result']['duration'] == 45
+
+
+def test_latest_faculty_duration_and_current_request_take_priority(tmp_path, monkeypatch):
+    path = tmp_path / 'duration-priority.sqlite'
+    _create_database(path)
+    monkeypatch.setattr(database, '_DATABASE_URL', str(path))
+    database.create_application_message(100, 'faculty1', 'Please plan a 30-minute interview.')
+    database.create_application_message(100, 'student1', 'I would prefer 15 minutes.')
+    database.create_application_message(100, 'faculty1', 'A 45 min meeting works for me.')
+    conversation = database.get_application_conversation(100, 'faculty1')
+    assert fellowship._preferred_interview_duration(conversation) == 45
+    assert fellowship._preferred_interview_duration(
+        conversation, 'Find slots for a 60-minute interview') == 60
+    assert fellowship._preferred_interview_duration(
+        conversation, suggested_duration='30') == 30
+
+
 def test_assistant_spreads_free_slots_and_avoids_busy_time():
     now = datetime(2026, 12, 13, tzinfo=timezone.utc)
     busy = [(datetime(2026, 12, 14, 14, tzinfo=timezone.utc),
@@ -1052,7 +1103,7 @@ def test_faculty_offer_student_booking_and_rejection(client, tmp_path, monkeypat
     assert b'Proposed times' not in client.get('/messages/100').data
     offers = calendar_store.offers_for_application(100, 'faculty1')
     assert len(offers) == 1
-    assert database.get_application_conversation(100, 'student1')['messages'][0]['email_status'] == 'pending'
+    assert database.get_application_conversation(100, 'student1')['messages'][0]['email_status'] == 'skipped'
 
     _login(client, monkeypatch, 'student1', 'student')
     student_token = _csrf(client)
@@ -1184,7 +1235,7 @@ def test_rejecting_application_cancels_booked_google_interview(client, tmp_path,
     assert conversation['status'] == 'rejected'
     assert conversation['messages'][-1]['body'].startswith(
         'The interview was cancelled because this application was rejected.')
-    assert conversation['messages'][-1]['email_status'] == 'pending'
+    assert conversation['messages'][-1]['email_status'] == 'skipped'
     assert b'New message' not in response.data
 
 
@@ -1248,7 +1299,7 @@ def test_faculty_cancels_meeting_and_student_gets_message(client, tmp_path, monk
     assert calendar_worker.run_next_job() is True
     message = database.get_application_conversation(100, 'student1')['messages'][-1]
     assert message['recipient_net_id'] == 'student1'
-    assert message['email_status'] == 'pending'
+    assert message['email_status'] == 'skipped'
     assert calendar_store.offers_for_application(100, 'faculty1')[0]['status'] == 'cancelled'
 
 
