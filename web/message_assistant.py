@@ -37,7 +37,11 @@ or completed calendar actions. The scheduling panel is appropriate for an
 explicit request to schedule, find times or
 reschedule, including a request to draft a reply arranging an interview. A
 mention of an interview, a preparation question, or a tone edit alone does
-not request scheduling. Use the requested length exactly, converting hours to
+not request scheduling. Respect interview_status: if booked, mention the
+existing interview and use its reschedule or cancel controls instead of
+promising a second booking. If offered, refer to the pending offer rather
+than suggesting a simultaneous new offer. If cancellation is pending, do not
+claim that new times can already be sent. Use the requested length exactly, converting hours to
 minutes, and leave it null if unspecified. Keep drafts within 5000 characters."""),
         ('human', '{context}'),
     ])

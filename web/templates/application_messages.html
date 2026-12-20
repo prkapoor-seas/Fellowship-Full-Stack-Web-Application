@@ -176,6 +176,7 @@
           <div class="interview-preview" id="interview-preview" role="status">
             <span class="assistant-eyebrow">Availability checked</span>
             <h3>Review {{ calendar_preview.slots|length }} proposed times</h3>
+            {% if calendar_preview.get('availability_sources') %}<p><strong>Availability checked:</strong> {{ calendar_preview.availability_sources }}.</p>{% endif %}
             {% if calendar_preview.slots|length < calendar_preview.get('slot_count', calendar_preview.slots|length) %}<p>Only {{ calendar_preview.slots|length }} of {{ calendar_preview.slot_count }} requested times are available in this window. {% if calendar_preview.get('availability_windows') %}Ask the student for more availability.{% else %}Choose more dates to find additional times.{% endif %}</p>{% endif %}
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
             {% if calendar_preview.get('availability_windows') %}

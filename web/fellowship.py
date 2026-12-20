@@ -713,26 +713,30 @@ def _valid_message_csrf():
 
 def _latest_student_availability_note(conversation):
     prefix = 'Interview times declined. Please propose new times.'
-    for message in reversed(conversation['messages'][-12:]):
+    relevant = []
+    for message in conversation['messages'][-12:]:
         if message['sender_net_id'] != conversation['student_net_id']:
             continue
         body = message['body'].strip()
         if body.startswith(prefix):
             note = body.partition('Note from student: ')[2].strip()
             if note:
-                return note
+                relevant.append(note)
         elif (re.search(r'\b(?:available|free|can (?:do|meet)|could (?:do|meet)|'
-                        r'works? for me|after|post|from|between)\b', body, re.IGNORECASE)
+                        r'works? for me|after|post|from|between|not available|busy|'
+                        r'cannot meet|can.t meet)\b', body, re.IGNORECASE)
               and re.search(r'\b(?:\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}|'
                             r'\d{1,2}(?:st|nd|rd|th)|'
                             r'jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|'
                             r'jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:tember)?|'
                             r'oct(?:ober)?|nov(?:ember)?|dec(?:ember)?|'
-                            r'mon(?:day)?|tues(?:day)?|wednes(?:day)?|'
+                            r'mon(?:day)?|tues(?:day)?|wed(?:nesday)?|'
                             r'thurs(?:day)?|fri(?:day)?|satur(?:day)?|sun(?:day)?)\b',
                             body, re.IGNORECASE)):
-            return body
-    return ''
+            relevant.append(body)
+    relevant = relevant[-4:]
+    return ('\n\n'.join(f'Message {index}: {body}' for index, body in enumerate(relevant, 1))
+            if len(relevant) > 1 else (relevant[0] if relevant else ''))
 
 
 @app.route('/messages')
@@ -803,7 +807,7 @@ def suggest_message_reply(application_id):
                     'text': m['body'][:1200]} for m in conversation['messages'][-8:]],
         'current_draft': draft, 'instruction': instruction,
     }
-    key = _ai_cache_key('message_reply_v3', b'', {
+    key = _ai_cache_key('message_reply_v4', b'', {
         'user': current_user.net_id, 'application': application_id, 'context': context})
     result = get_cached_ai_result(key)
     if result is None:
@@ -1165,7 +1169,8 @@ def preview_interview_offer(application_id):
     instruction = request.form.get('instruction', '')[:500]
     note = _latest_student_availability_note(conversation)
     mentions_student_availability = bool(re.search(
-        r'\bstudent(?:.s)? (?:provided |stated |suggested )?availability\b',
+        r'\bstudent(?:.s)? (?:provided |stated |suggested )?'
+        r'(?:availability|message|reply|times)\b',
         instruction, re.IGNORECASE))
     analyze_student_note = (request.form.get('analyze_student_note') == '1'
                             or (mentions_student_availability and bool(note)))
@@ -1179,6 +1184,10 @@ def preview_interview_offer(application_id):
         use_ai = False
         plan_cache_key = None
         availability_windows = None
+        if mentions_student_availability and not note:
+            raise calendar_agent.CalendarError(
+                'No student availability is in recent messages. Ask the student for times '
+                'or have them connect Google Calendar, then try again.')
         if not analyze_student_note and bool(start_date) != bool(end_date):
             raise calendar_agent.CalendarError('Set both dates, or leave both blank to search the next seven days.')
         if analyze_student_note:
@@ -1214,6 +1223,27 @@ def preview_interview_offer(application_id):
             calendar_form['zone_name'] = zone_name
             availability_windows = calendar_agent.validate_student_windows(
                 availability_windows, zone_name)
+            duration_match = re.search(r'\b(15|30|45|60)\s*(?:minutes?|mins?)\b',
+                                       instruction, re.IGNORECASE)
+            if duration_match:
+                duration = int(duration_match.group(1))
+            count_match = re.search(r'\b(\d+)\s+(?:interview\s+)?'
+                                    r'(?:slots?|times?|options?)\b', instruction, re.IGNORECASE)
+            if count_match:
+                slot_count = calendar_agent.validate_slot_count(count_match.group(1))
+            calendar_form['duration'] = duration
+            calendar_form['slot_count'] = slot_count
+            local_today = datetime.now(ZoneInfo(zone_name)).date()
+            requested_start = calendar_agent.requested_start_date(instruction, local_today)
+            requested_end = (local_today + timedelta(days=7)
+                             if re.search(r'\bnext week\b', instruction, re.IGNORECASE)
+                             else None)
+            availability_windows = [window for window in availability_windows
+                                    if (not requested_start or window['date'] >= requested_start.isoformat())
+                                    and (not requested_end or window['date'] <= requested_end.isoformat())]
+            if not availability_windows:
+                raise calendar_agent.CalendarError(
+                    'No student availability matches the requested date range.')
             start_date = min(window['date'] for window in availability_windows)
             end_date = max(window['date'] for window in availability_windows)
             use_ai = False  # The time analysis is AI-assisted; the offer text is a template.
@@ -1279,6 +1309,8 @@ def preview_interview_offer(application_id):
         end = datetime.combine(date.fromisoformat(end_date) + timedelta(days=1), time.min, zone).astimezone(timezone.utc)
         busy = calendar_assistant.shared_busy(
             current_user.net_id, conversation['student_net_id'], begin, end)
+        busy.extend(calendar_agent.unavailable_intervals_in_request(
+            instruction, start_date, end_date, zone_name))
         if availability_windows is not None:
             slots = calendar_agent.slots_for_student_windows(
                 availability_windows, duration, zone_name, busy, slot_count=slot_count,
@@ -1326,6 +1358,15 @@ def preview_interview_offer(application_id):
                                     'start_date': start_date, 'end_date': end_date,
                                     'duration': duration, 'slot_count': slot_count,
                                     'availability_windows': availability_windows,
+                                    'availability_sources': (
+                                        'student messages and both Google Calendars'
+                                        if availability_windows is not None and
+                                        calendar_store.get_connection(conversation['student_net_id'])
+                                        else 'student messages and faculty Google Calendar'
+                                        if availability_windows is not None else
+                                        'both Google Calendars'
+                                        if calendar_store.get_connection(conversation['student_net_id'])
+                                        else 'faculty Google Calendar only'),
                                     'draft': draft}
     return _render_application_messages(conversation, preview=session['interview_preview'],
                                         calendar_form=calendar_form)
