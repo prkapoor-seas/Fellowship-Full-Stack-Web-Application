@@ -33,7 +33,8 @@ def test_private_revision_and_scheduling(client, monkeypatch, thread, actor, rol
     first = client.post(URL, data=form)
     assert first.status_code == 200
     assert first.json['duration_minutes'] == 45
-    assert first.json['scheduling_target'] == 'guided-scheduling'
+    assert first.json['scheduling_target'] == (
+        'guided-scheduling' if role == 'student' else 'schedule-interview')
     assert client.post(URL, data=form).json == first.json
     assert len(calls) == 1
     assert calls[0]['role'] == role
@@ -59,4 +60,4 @@ def test_drafting_requires_participation_open_thread_and_csrf(client, thread, mo
     with database._message_connection() as conn:
         conn.execute("UPDATE applications SET status='rejected' WHERE application_id=100")
     assert client.post(URL, data=form).status_code == 409
-    assert b'Help me reply' not in client.get('/messages/100').data
+    assert b'Draft or revise with AI' not in client.get('/messages/100').data

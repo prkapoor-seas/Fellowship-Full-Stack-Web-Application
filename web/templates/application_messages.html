@@ -20,6 +20,39 @@
         <h1>{{ conversation.fellowship_name }}</h1>
         <p>{{ conversation.lab_name }} · {{ conversation.student_name }} and {{ conversation.faculty_name }}</p>
       </div>
+      <section class="message-interview-status" aria-labelledby="interview-status-heading">
+        <div>
+          <span class="assistant-eyebrow">Interview</span>
+          <h2 id="interview-status-heading">
+            {% if conversation.status == 'rejected' %}Conversation closed
+            {% elif calendar_scheduling_state == 'booked' %}Interview booked
+            {% elif calendar_scheduling_state == 'cancel_pending' %}Cancellation pending
+            {% elif calendar_scheduling_state == 'booking' %}Booking in progress
+            {% elif calendar_scheduling_state == 'offered' %}{{ 'Choose an interview time' if current_user.role == 'student' else 'Waiting for the student' }}
+            {% elif interview_offers and interview_offers[0].status == 'declined' %}{{ 'Waiting for new times' if current_user.role == 'student' else 'New times requested' }}
+            {% elif interview_offers and interview_offers[0].status == 'expired' %}Offer expired
+            {% else %}No interview proposed{% endif %}
+          </h2>
+          {% if current_user.role == 'faculty' and calendar_scheduling_state == 'ready' and student_availability_note %}
+          <p>The student shared availability in Messages. Review it with the proposed times before sending an offer.</p>
+          {% elif calendar_scheduling_state == 'offered' %}
+          <p>{{ 'Choose one of the available times below, or request new options.' if current_user.role == 'student' else "The current offer is awaiting the student's choice or a request for new times." }}</p>
+          {% elif calendar_scheduling_state == 'booked' %}
+          <p>Review the booked time or use the reschedule and cancel controls below.</p>
+          {% elif current_user.role == 'student' and assistant_request and assistant_request.status == 'waiting_student' and not calendar_connected %}
+          <p>Connect your calendar to help find times that work for both people.</p>
+          {% endif %}
+        </div>
+        {% if conversation.status != 'rejected' %}
+          {% if calendar_scheduling_state != 'ready' %}
+          <a class="btn btn--secondary" href="#interview-offers">{{ 'Choose a time' if current_user.role == 'student' and calendar_scheduling_state == 'offered' else 'Review interview' }}</a>
+          {% elif current_user.role == 'faculty' %}
+          <a class="btn btn--primary" href="#schedule-interview">{{ 'Find revised times' if interview_offers and interview_offers[0].status == 'declined' else 'Propose interview times' }}</a>
+          {% elif assistant_request and assistant_request.status == 'waiting_student' and not calendar_connected %}
+          <a class="btn btn--primary" href="#guided-scheduling">Connect my calendar</a>
+          {% endif %}
+        {% endif %}
+      </section>
       <div class="message-thread" aria-label="Conversation">
         {% for message in conversation.messages %}
         <article class="message-bubble {% if message.sender_net_id == current_user.net_id %}message-bubble--mine{% endif %}">
@@ -57,8 +90,10 @@
       {% else %}
       <form method="post" action="{{ url_for('application_messages', application_id=conversation.application_id) }}" class="message-compose">
         <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
+        <label for="message-body">New message</label>
+        <textarea id="message-body" name="body" required maxlength="5000" rows="5" placeholder="Write your message to {{ conversation.faculty_name if current_user.net_id == conversation.student_net_id else conversation.student_name }}"></textarea>
         <details id="reply-assistant" data-url="{{ url_for('suggest_message_reply', application_id=conversation.application_id) }}">
-          <summary>Help me reply</summary>
+          <summary>Draft or revise with AI</summary>
           <p>Gemini uses recent messages and your draft. Review the reply before sending it.</p>
           <label for="reply-request">What would you like to say or change?</label>
           <input id="reply-request" maxlength="500" placeholder="e.g. Thank them and schedule a 45-minute interview" />
@@ -70,16 +105,15 @@
             <button type="button" class="btn btn--secondary" id="use-reply">Use draft</button>
           </div>
         </details>
-        <label for="message-body">New message</label>
-        <textarea id="message-body" name="body" required maxlength="5000" rows="5" placeholder="Write your message to {{ conversation.faculty_name if current_user.net_id == conversation.student_net_id else conversation.student_name }}"></textarea>
         <p>{% if current_user.role == 'student' %}Your message will appear in the faculty inbox.{% else %}Your message will appear in the student's inbox.{% endif %}</p>
         <button class="btn btn--primary" type="submit">Send message</button>
       </form>
       {% endif %}
       {% if current_user.role == 'faculty' and conversation.status != 'rejected' %}
-      <details class="assistant-manual assistant-advanced" open>
-        <summary>Describe interview times</summary>
+      <details class="assistant-manual assistant-advanced" id="schedule-interview" {% if calendar_form.get('instruction') or calendar_preview or calendar_error %}open{% endif %}>
+        <summary>Propose interview times</summary>
       <section class="interview-panel schedule-assistant" aria-label="Schedule an interview">
+        <p class="requested-duration" role="status"></p>
         <div class="assistant-heading">
           <div>
             <span class="assistant-eyebrow">Interview planning</span>
@@ -118,7 +152,8 @@
               <button type="submit" class="message-delete">Disconnect Google Calendar</button>
             </form>
           </div>
-          <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}">
+          {% if calendar_error %}<p class="interview-inline-error" id="interview-error" role="alert">{{ calendar_error }}</p>{% endif %}
+          <form class="interview-form" method="post" action="{{ url_for('preview_interview_offer', application_id=conversation.application_id) }}" {% if calendar_error %}aria-describedby="interview-error"{% endif %}>
             <input type="hidden" name="csrf_token" value="{{ csrf_token }}" />
             {% if student_availability_note %}
             <div class="assistant-student-note">
@@ -166,12 +201,7 @@
                 <label>Last day <input type="date" name="end_date" value="{{ calendar_form.get('end_date', '') }}" /></label>
               </div>
             </details>
-            {% if student_availability_note and calendar_ai_available %}
             <button type="submit" class="btn btn--primary assistant-find">Find available times</button>
-            <button type="submit" name="analyze_student_note" value="1" class="btn btn--secondary assistant-find">Analyze student availability</button>
-            {% else %}
-            <button type="submit" class="btn btn--primary assistant-find">Find available times</button>
-            {% endif %}
           </form>
           {% if calendar_preview %}
           <div class="interview-preview" id="interview-preview" role="status">
@@ -182,12 +212,13 @@
             <p>Search: {{ calendar_preview.start_date }} to {{ calendar_preview.end_date }} · {{ calendar_preview.duration }} minutes · {{ calendar_preview.zone_name }}</p>
             {% if calendar_preview.get('availability_windows') %}
             <h4>Interpreted student availability</h4>
+            {% if student_availability_note %}<blockquote class="interview-source-message">{{ student_availability_note }}</blockquote>{% endif %}
             <ul>
               {% for window in calendar_preview.availability_windows %}
               <li>{{ window.date }} · {{ window.start_time }}–{{ window.end_time }} ({{ calendar_preview.zone_name }})</li>
               {% endfor %}
             </ul>
-            <p>Review these AI-interpreted hours before sending. Suggested times are checked against your connected calendars.</p>
+            <p>Compare the interpreted hours with the student's message before sending.</p>
             {% endif %}
             <p>These times are visible to you now. Click Find available times again after changing your calendar. The student can choose a time after you send the offer; no calendar event is created until then.</p>
             <h4>Proposed times</h4>
@@ -210,7 +241,7 @@
       {% endif %}
       {% if conversation.status != 'rejected' %}
       <details class="interview-panel guided-assistant" id="guided-scheduling">
-        <summary>Interview scheduling assistant</summary>
+        <summary>{{ 'Connect my calendar for scheduling' if current_user.role == 'student' else 'Optional: schedule with both Google Calendars' }}</summary>
         <p class="requested-duration" role="status"></p>
         <div class="assistant-heading">
           {% if calendar_connected %}<span class="assistant-connected">Your calendar is connected</span>{% endif %}
@@ -267,7 +298,7 @@
                 <label>Search window <select name="days_ahead"><option value="7" {% if (assistant_request.plan.days_ahead if assistant_request else 7) == 7 %}selected{% endif %}>Next 7 days</option><option value="14" {% if assistant_request and assistant_request.plan.days_ahead == 14 %}selected{% endif %}>Next 14 days</option></select></label>
                 <label>Time zone <select name="zone_name">{% for zone,label in [('America/New_York','Eastern'),('America/Chicago','Central'),('America/Denver','Mountain'),('America/Los_Angeles','Pacific')] %}<option value="{{ zone }}" {% if (assistant_request.plan.zone_name if assistant_request else 'America/New_York') == zone %}selected{% endif %}>{{ label }}</option>{% endfor %}</select></label>
               </div>
-              <p>After the student connects, the assistant will check both calendars and send a proposal to the student on your behalf. You can also use manual scheduling below.</p>
+              <p>After the student connects, the assistant checks both calendars and proposes times. Use the form above when you want to review an invitation before sending it.</p>
               <button class="btn btn--primary" type="submit">{{ 'Update preferences' if assistant_request and assistant_request.status == 'waiting_student' else 'Start guided scheduling' }}</button>
             </form>
             {% if assistant_request and assistant_request.status == 'needs_attention' %}
@@ -390,6 +421,13 @@
     <script>
       window.addEventListener('load', function () {
         document.getElementById('interview-preview').scrollIntoView({block: 'start'});
+      });
+    </script>
+    {% endif %}
+    {% if calendar_error %}
+    <script>
+      window.addEventListener('load', function () {
+        document.getElementById('interview-error').scrollIntoView({block: 'center'});
       });
     </script>
     {% endif %}

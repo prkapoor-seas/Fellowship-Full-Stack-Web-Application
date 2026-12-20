@@ -9,6 +9,13 @@
   const generate = document.getElementById('generate-reply');
   const use = document.getElementById('use-reply');
 
+  document.querySelectorAll('a[href="#schedule-interview"], a[href="#guided-scheduling"]').forEach(link => {
+    link.addEventListener('click', () => {
+      const panel = document.querySelector(link.getAttribute('href'));
+      if (panel?.tagName === 'DETAILS') panel.open = true;
+    });
+  });
+
   function openScheduling(result) {
     const panel = document.getElementById(result.scheduling_target);
     if (!panel) {

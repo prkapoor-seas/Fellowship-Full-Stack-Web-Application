@@ -2226,6 +2226,11 @@ th.sortable.desc::after {
   }
 }
 .message-page { max-width: 920px; }
+.message-interview-status { display: flex; justify-content: space-between; align-items: center; gap: 1rem; margin: 1.25rem 0; padding: 1.25rem 1.5rem; border: 1px solid #cbdcf0; border-radius: 14px; background: #f3f7fd; }
+.message-interview-status h2 { margin: .2rem 0; font-size: 1.35rem; }
+.message-interview-status p { margin: .35rem 0 0; color: #43576a; }
+.message-interview-status .btn { flex-shrink: 0; text-align: center; }
+.message-interview-status:target, #schedule-interview:target, #interview-offers:target, #guided-scheduling:target { scroll-margin-top: 1.5rem; }
 .message-back-link { display: inline-block; margin-bottom: 1.25rem; }
 .message-inbox-list { display: grid; gap: .75rem; }
 .message-inbox-item { display: flex; justify-content: space-between; align-items: center; gap: 1rem; padding: 1.25rem; border: 1px solid #dce4ee; border-radius: 12px; background: #fff; color: inherit; text-decoration: none; }
@@ -2280,6 +2285,8 @@ th.sortable.desc::after {
 .assistant-prompt { padding: 1rem; border: 1px solid #cbdcf7; border-radius: 12px; background: #fff; }
 .assistant-student-note { padding: 1rem; border: 1px solid #cbdcf7; border-radius: 12px; background: #f3f7fb; }
 .assistant-student-note p { white-space: pre-wrap; margin: .6rem 0 0; color: #43576a; }
+.interview-source-message { white-space: pre-wrap; margin: .75rem 0; padding: .85rem 1rem; border-left: 3px solid #3975d7; background: #fff; color: #30485f; }
+.interview-inline-error { padding: .85rem 1rem; border: 1px solid #d68c8c; border-radius: 8px; background: #fff3f3; color: #8c1d1d; }
 .assistant-prompt label { font-weight: 700; }
 .assistant-prompt textarea { resize: vertical; min-height: 5rem; }
 .assistant-prompt p { color: #526675; font-size: .9rem; margin: .6rem 0 0; }
@@ -2295,6 +2302,7 @@ th.sortable.desc::after {
 .interview-preview-slots li { padding: .3rem 0; }
 .interview-preview form { display: flex; flex-direction: column; gap: .75rem; }
 @media (max-width: 700px) { .assistant-controls, .assistant-date-fields { grid-template-columns: 1fr; } .interview-choice { align-items: flex-start; flex-direction: column; } }
+@media (max-width: 700px) { .message-interview-status { align-items: stretch; flex-direction: column; } }
 
 #reply-assistant summary, #guided-scheduling summary { cursor: pointer; font-weight: 600; }
 #reply-assistant[open] > label, #reply-preview label { display: block; margin: .75rem 0 .35rem; }

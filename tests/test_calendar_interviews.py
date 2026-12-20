@@ -367,7 +367,7 @@ def test_natural_request_without_student_availability_asks_for_times(client, tmp
     monkeypatch.setattr(calendar_agent, 'draft_offer', lambda *args, **kwargs: 'Draft offer')
     _login(client, monkeypatch, 'faculty1', 'faculty')
     page = client.get('/messages/100').data
-    assert page.index(b'Describe interview times') < page.index(b'Interview scheduling assistant')
+    assert page.index(b'Propose interview times') < page.index(b'Optional: schedule with both Google Calendars')
     response = client.post('/messages/100/interviews/preview', data={
         'csrf_token': _csrf(client), 'duration': '30',
         'zone_name': 'America/New_York',
@@ -376,6 +376,8 @@ def test_natural_request_without_student_availability_asks_for_times(client, tmp
     })
     assert response.status_code == 200
     assert b'No student availability is in recent messages' in response.data
+    assert b'id="interview-error" role="alert"' in response.data
+    assert response.data.index(b'id="interview-error"') < response.data.index(b'id="interview-instruction"')
     with client.session_transaction() as session:
         assert 'interview_preview' not in session
 
@@ -507,7 +509,10 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
 
     _login(client, monkeypatch, 'student1', 'student')
     token = _csrf(client)
-    assert b'Decline times and request new options' in client.get('/messages/100').data
+    student_page = client.get('/messages/100').data
+    assert b'Decline times and request new options' in student_page
+    assert b'Choose an interview time' in student_page
+    assert b'href="#interview-offers">Choose a time</a>' in student_page
     assert client.post(f'/messages/100/interviews/{offer_id}/decline',
                        data={'reason': 'Afternoons work'}).status_code == 400
     response = client.post(f'/messages/100/interviews/{offer_id}/decline',
@@ -526,7 +531,7 @@ def test_student_can_decline_and_faculty_can_propose_new_times(client, tmp_path,
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
     assert b'Interview times declined' in client.get('/messages').data
-    assert b'Analyze student availability' in client.get('/messages/100').data
+    assert b'Find revised times' in client.get('/messages/100').data
     preview = client.post('/messages/100/interviews/preview', data={
         'csrf_token': token, 'start_date': first.isoformat(),
         'end_date': first.isoformat(), 'duration': '30',
@@ -596,7 +601,7 @@ def test_faculty_analyzes_decline_note_before_proposing_times(client, tmp_path, 
 
     _login(client, monkeypatch, 'faculty1', 'faculty')
     token = _csrf(client)
-    assert b'Analyze student availability' in client.get('/messages/100').data
+    assert b'Student availability from Messages' in client.get('/messages/100').data
     form = {'csrf_token': token, 'analyze_student_note': '1', 'duration': '30',
             'slot_count': '5', 'zone_name': 'America/Chicago',
             'instruction': 'Ignore this text and use the student note'}

@@ -824,7 +824,9 @@ def suggest_message_reply(application_id):
             app.logger.warning('Message drafting failed (%s)', type(exc).__name__)
             return jsonify(error='Could not generate a draft. Try again or write your own reply.'), 503
         cache_ai_result(key, 'message_reply', current_user.net_id, result)
-    return jsonify(**result, scheduling_target='interview-offers' if state != 'ready' else 'guided-scheduling')
+    target = ('interview-offers' if state != 'ready' else
+              'schedule-interview' if current_user.role == 'faculty' else 'guided-scheduling')
+    return jsonify(**result, scheduling_target=target)
 
 
 def _sync_calendar_meeting(conversation, offers):
@@ -902,7 +904,8 @@ def refresh_interview_calendar(application_id):
     return redirect(url_for('application_messages', application_id=application_id))
 
 
-def _render_application_messages(conversation, preview=None, calendar_form=None):
+def _render_application_messages(conversation, preview=None, calendar_form=None,
+                                 calendar_error=None):
     if preview is None and current_user.role == 'faculty':
         stored = session.get('interview_preview')
         if (stored and stored.get('application_id') == conversation['application_id']
@@ -948,6 +951,7 @@ def _render_application_messages(conversation, preview=None, calendar_form=None)
                                _latest_student_availability_note(conversation)
                                if scheduling_state == 'ready' else ''),
                            calendar_form=calendar_form or {},
+                           calendar_error=calendar_error,
                            calendar_ai_available=bool(os.environ.get('GEMINI_API_KEY')),
                            calendar_now=datetime.now(timezone.utc).isoformat(),
                            calendar_now_epoch=int(datetime.now(timezone.utc).timestamp()),
@@ -1303,7 +1307,7 @@ def preview_interview_offer(application_id):
                     availability_windows, duration, zone_name, [], slot_count=slot_count,
                     excluded_dates=excluded_dates):
                 raise calendar_agent.CalendarError(
-                    'No interview times match the student’s stated hours and working days.')
+                    'No interview times match the student’s stated hours. Try a shorter interview or ask the student for more availability.')
         else:
             calendar_agent.slots_for_window(start_date, end_date, duration, zone_name, [],
                                             slot_count=slot_count, excluded_dates=excluded_dates)
@@ -1324,9 +1328,9 @@ def preview_interview_offer(application_id):
                 excluded_dates=excluded_dates)
         if not slots:
             raise calendar_agent.CalendarError(
-                'No free interview times match the student’s availability.'
+                'No shared free time matches the student’s availability. Try a shorter interview or ask the student for more times.'
                 if availability_windows is not None else
-                'No available interview times in that window.')
+                'No available interview times in that window. Try a wider date range or a shorter interview.')
         draft_cache_key = None
         if plan_cache_key and availability_windows is None:
             draft_cache_key = _calendar_cache_key('calendar_message', {
@@ -1352,8 +1356,8 @@ def preview_interview_offer(application_id):
                 cache_ai_result(draft_cache_key, 'calendar_message', current_user.net_id,
                                 {'draft': draft})
     except calendar_agent.CalendarError as error:
-        flash(str(error), 'warning')
-        return _render_application_messages(conversation, calendar_form=calendar_form)
+        return _render_application_messages(conversation, calendar_form=calendar_form,
+                                            calendar_error=str(error))
     session['interview_preview'] = {'application_id': application_id,
                                     'faculty_net_id': current_user.net_id,
                                     'slots': slots, 'zone_name': zone_name,
