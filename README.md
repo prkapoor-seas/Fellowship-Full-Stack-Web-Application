@@ -1,63 +1,93 @@
 # LabsAtYale
 
-LabsAtYale helps students find and apply for Yale research fellowships and helps faculty post opportunities, review applicants, and arrange interviews.
+LabsAtYale is a research fellowship platform for students and faculty. Students discover opportunities, apply, and coordinate interviews; faculty post positions, review applicants, and make decisions. AI helps draft descriptions, summarize résumés, recommend relevant fellowships, and compose messages, while people remain responsible for what they submit and decide.
 
-## What it does
+## What you can do
 
-- **Students:** browse fellowships and labs, save opportunities, upload a résumé, apply, track decisions, and get résumé-based recommendations that respect minimum standing.
-- **Faculty:** create fellowships (with optional AI-generated descriptions), review résumés and AI Insights, and make final accept or reject decisions.
-- **Messages:** students and faculty converse about an application. An AI assistant can draft and revise replies using the conversation and each person's role. Final accept or reject decisions close the conversation.
-- **Interviews:** a scheduling assistant uses the conversation and Google Calendar availability to suggest times. Students can accept, decline, or request new times; either person can cancel or reschedule a booking. The requested interview length comes from the latest message or scheduling request, with a 30-minute default. Google Calendar sends event invitations and cancellations; the app does not send separate scheduling emails.
-- **Analytics:** a separate service tracks A/B tests and Elo ratings for fellowship-description generation approaches.
+| Student | Faculty |
+| --- | --- |
+| Browse fellowships, labs, and faculty; save opportunities | Post fellowships and draft descriptions from a lab website |
+| Upload a résumé, apply, and track application status | Review résumés and fellowship-specific AI Insights |
+| Get résumé-based recommendations for eligible positions | Accept or reject applicants with final decisions |
+| Message faculty and respond to interview offers | Message applicants and propose interview times |
 
-## Messaging and scheduling
+Eligibility uses a **minimum standing**: a student at or above the stated level can apply, including Master's students for positions with undergraduate minimums. AI recommendations show rationale; they do not decide admissions. Faculty can compare two generated position descriptions and choose a preferred draft. The analytics service records those preferences and updates each generation approach's Elo rating.
 
-Students reach an application conversation from **Applications**; faculty reach it from **Applicants** or **Messages**. Both can ask for an AI reply draft and edit it before sending. Faculty can request interview times in ordinary language. When both calendars are connected, the assistant checks availability before proposing slots. A booking is added to Google Calendar only after the student chooses a time.
+### Messages and interviews
 
-![Current student Messages inbox with fellowship conversations and application decisions](readme/MessagesInbox.png)
+Each application has a private conversation. Students open it from **Applications**; faculty use **Applicants** or **Messages**. Both can ask the AI assistant to draft or revise a reply, edit it, then send it. Final accept or reject decisions close the conversation and prevent another application to the same position.
 
-![Current application conversation with an interview booking and message thread](readme/MessagesConversation.png)
+Faculty can request interview slots in ordinary language. The assistant uses the conversation for requested dates, availability, and interview length (30 minutes by default). With both Google Calendars connected, it checks busy periods before offering times. Students can choose or decline an offer; either participant can cancel or reschedule a booking. The app sends scheduling updates in Messages, while Google Calendar handles event invitations and cancellations.
 
-![AI reply drafting controls inside the message composer](readme/MessagesAIDraft.png)
+![Messages inbox showing fellowship conversations and decisions](readme/MessagesInbox.png)
+
+![Application conversation with messages and a booked interview](readme/MessagesConversation.png)
+
+![AI reply drafting inside the message composer](readme/MessagesAIDraft.png)
+
+## Architecture
+
+| Component | Responsibility |
+| --- | --- |
+| `web/` | Flask pages, authentication, applications, messaging, AI features, and calendar routes |
+| `analytics/` | A/B metrics dashboard and Elo ratings for GenAI approaches |
+| `postgres` | Separate `labsatyale` and `labsatyale_analytics` databases on one PostgreSQL server |
+| `calendar-worker` | Background calendar operations and application email delivery |
+| `message-mailer` | Delivery of previously queued conversation emails |
+
+Docker Compose runs these services together. The web app calls analytics over HTTP; it does not share the analytics database. LangChain manages the Gemini résumé and description pipelines. AI results are cached and usage is rate limited per feature. The optional [browser assistant](browser_assistant/README.md) uses Playwright, Browser Use, and Gemini for read-only exploration of public pages.
 
 ## Run locally
 
-Copy the configuration template, then set `APP_SECRET_KEY` and `POSTGRES_PASSWORD` in `.env`:
+**Prerequisite:** Docker Desktop with Docker Compose. From the repository root:
 
 ```bash
 cp .env.example .env
-python -c "import secrets; print(secrets.token_hex(32))"  # APP_SECRET_KEY
+python3 -c "import secrets; print(secrets.token_hex(32))"
+```
+
+Put the generated value in `.env` as `APP_SECRET_KEY`, set a unique `POSTGRES_PASSWORD`, then start the services:
+
+```bash
 docker compose up -d --build
+docker compose ps
 ```
 
-- Web app: [http://localhost:8080](http://localhost:8080)
-- Analytics dashboard: [http://localhost:8000](http://localhost:8000)
+Open the [web app](http://localhost:8080) or the [analytics dashboard](http://localhost:8000). Sign up as a student or lab member to use the authenticated features. To inspect failures, run `docker compose logs -f web` or `docker compose logs -f calendar-worker`. Stop the services with `docker compose down`; PostgreSQL data remains in its named volume.
 
-Docker Compose starts the Flask web app, analytics service, PostgreSQL, a calendar worker, and a mail worker. Web and analytics use separate PostgreSQL databases. Set `GEMINI_API_KEY` for AI features. Set `SMTP_EMAIL` and `SMTP_PASSWORD` for account, opportunity, and acceptance emails. See [`.env.example`](.env.example) for all settings. Keep `.env` private.
+| `.env` setting | Needed for |
+| --- | --- |
+| `APP_SECRET_KEY`, `POSTGRES_PASSWORD` | Required local startup and persistent databases |
+| `GEMINI_API_KEY` | AI descriptions, insights, recommendations, replies, and natural-language scheduling |
+| `SMTP_EMAIL`, `SMTP_PASSWORD` | Account, opportunity, and acceptance emails |
+| `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `CALENDAR_TOKEN_KEY` | Google Calendar connection and scheduling |
 
-### Google Calendar setup
+See [`.env.example`](.env.example) for optional settings and defaults. Keep `.env` private. A new PostgreSQL volume initializes its schema automatically; for an existing database, apply outstanding files in [`postgres/migrations/`](postgres/migrations/) in numeric order.
 
-Enable the Google Calendar API and create a Google OAuth web client. Register `http://localhost:8080/calendar/callback` as a redirect URI; if the consent screen is in testing mode, add the participating accounts as test users. Set `GOOGLE_CLIENT_ID`, `GOOGLE_CLIENT_SECRET`, `GOOGLE_OAUTH_REDIRECT_URI`, and `CALENDAR_TOKEN_KEY` in `.env`. Generate the encryption key with:
+### Connect Google Calendar
+
+Enable the Google Calendar API in Google Cloud and create an OAuth **Web application** client. Register `http://localhost:8080/calendar/callback` as an authorized redirect URI and, while the consent screen is in testing mode, add the faculty and student accounts as test users. Put the client ID and secret in `.env` and generate `CALENDAR_TOKEN_KEY` with:
 
 ```bash
-python -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
+python3 -c "from cryptography.fernet import Fernet; print(Fernet.generate_key().decode())"
 ```
 
-Keep that key: changing it requires users to reconnect their calendars. The faculty member and student connect Google Calendar from their application conversation. For an existing database, apply any outstanding SQL files in [`postgres/migrations/`](postgres/migrations/) in numeric order before using calendar features. A new Compose database is initialized automatically.
+Keep this key: changing it requires users to reconnect. The callback URL defaults to localhost; set `GOOGLE_OAUTH_REDIRECT_URI` to a matching registered URL for another environment. Faculty and students connect their calendars from the application conversation.
 
-## Development and deployment
+## Test and deploy
 
-Install dependencies and run the tests:
+Install the service dependencies in a Python environment and run the tests:
 
 ```bash
-python -m pip install -r web/requirements.txt
-python -m pip install -r analytics/requirements.txt
+python3 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r web/requirements.txt -r analytics/requirements.txt
 python -m pytest -q
 ```
 
-The [GitHub Actions test workflow](.github/workflows/tests.yml) runs on pull requests. The [PR summary workflow](.github/workflows/pr-llm-summary.yml) comments after tests finish when the repository has a `GEMINI_API_KEY` Actions secret; this is separate from the local `.env` key.
+[GitHub Actions](.github/workflows/tests.yml) runs unit tests and PostgreSQL integration tests on pull requests and pushes to `main`. The [PR summary workflow](.github/workflows/pr-llm-summary.yml) posts an AI summary after tests finish; it needs a repository Actions secret named `GEMINI_API_KEY`, separate from the local `.env` key.
 
-For Minikube deployment, follow the [Kubernetes guide](k8s/README.md). The optional read-only Playwright, Browser Use, and Gemini browser agent has its own [setup guide](browser_assistant/README.md).
+For Minikube deployment, PostgreSQL migration, and canary releases, follow the [Kubernetes guide](k8s/README.md). The optional [browser assistant guide](browser_assistant/README.md) covers its own installation and example tasks.
 
 ## Team
 
